@@ -78,6 +78,12 @@ desktop-dashboard/
 - [Changelog](CHANGELOG.md)
 - [Security Policy](SECURITY.md)
 
+## Note
+
+This started as a fun personal project for my own Linux desktop before I decided to make it public. Most of the code was vibe-coded with AI while I came up with the features, tested everything on my own PC, and reported/fixed bugs along the way.
+
+I'm not going to be super active here. updates and PR reviews will be rare and only happen when I have free time. Feel free to fork it and make it your own.
+
 ## License
 
 Released under the [MIT License](LICENSE).

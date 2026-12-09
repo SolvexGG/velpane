@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Velpane Settings
+Comment=Configure Velpane appearance, modules, and motion effects
+Exec=sh -c "$HOME/.local/bin/dashboard-settings"
+Icon=preferences-desktop
+Categories=Settings;DesktopSettings;XFCE;
+Terminal=false

@@ -1,0 +1,9 @@
+[Unit]
+Description=Velpane Update Checker
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/dashboard-updater check --scheduled
+Nice=15
+IOSchedulingClass=idle

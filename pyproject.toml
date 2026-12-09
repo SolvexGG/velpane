@@ -1,0 +1,66 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "desktop-dashboard"
+version = "9.0.0"
+description = "Lightweight GTK3 + Cairo desktop dashboard, FX & Motion Studio, Study Mode, and on-demand CLI agent for Linux Xfce."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [
+  { name = "SolvexGG" }
+]
+keywords = ["linux", "xfce", "gtk3", "cairo", "desktop-widget", "dashboard", "productivity"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: X11 Applications :: GTK",
+  "Intended Audience :: End Users/Desktop",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Desktop Environment",
+]
+
+[project.urls]
+Homepage = "https://github.com/SolvexGG/velpane"
+Repository = "https://github.com/SolvexGG/velpane"
+Issues = "https://github.com/SolvexGG/velpane/issues"
+Documentation = "https://github.com/SolvexGG/velpane/blob/main/docs/ARCHITECTURE.md"
+
+[project.scripts]
+dashboard-widget = "dashboard.widget:main"
+dashboard-settings = "dashboard.settings_app:main"
+dashboard-update = "dashboard.runner:main"
+dashboard-news = "dashboard.news_cli:main"
+dashboard-agenda = "dashboard.agenda_cli:main"
+dashboard-hw = "dashboard.hardware_cli:main"
+dashboard-agent = "dashboard.agent_widget:main"
+dashboard-diary = "dashboard.diary_overlay:main"
+dashboard-study = "dashboard.study_overlay:main"
+dashboard-doctor = "dashboard.doctor:main"
+dashboard-toggle = "dashboard.power:main"
+dashboard-updater = "dashboard.updater_cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["dashboard*"]
+
+[tool.setuptools.package-data]
+dashboard = ["native/*.c"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B"]
+ignore = ["E501"]

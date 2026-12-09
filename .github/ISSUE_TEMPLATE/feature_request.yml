@@ -1,0 +1,25 @@
+name: Feature Request
+description: Suggest a new module, FX preset, or workflow improvement.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Motivation
+      description: What workflow or customization gap does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe how you envision this working in the widget or Settings Studio.
+    validations:
+      required: true
+  - type: checkboxes
+    id: perf
+    attributes:
+      label: Performance Impact
+      options:
+        - label: Should default to OFF (0% idle overhead on low-spec hardware)

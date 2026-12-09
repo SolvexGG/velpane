@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  gtk-audit:
+    name: Full Audit & GTK3/Cairo Tests (Ubuntu)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install GTK3, PyGObject, Pycairo & Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3-gi \
+            python3-cairo \
+            gir1.2-gtk-3.0 \
+            gir1.2-vte-2.91 \
+            xvfb
+
+      - name: Run full 4-layer audit & unit test suite
+        run: xvfb-run -a /usr/bin/python3 scripts/audit.py
+
+      - name: Dry-run installer
+        run: bash ./install.sh --dry-run
+
+  python-compat:
+    name: Syntax & Import Compatibility (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Verify strict compile, imports & shell syntax
+        run: python3 scripts/audit.py --no-tests

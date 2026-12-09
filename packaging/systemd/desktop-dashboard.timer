@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh Velpane data every 30 minutes
+
+[Timer]
+OnCalendar=*:00/30
+Persistent=true
+WakeSystem=false
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=Velpane Data Refresh
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/dashboard-update
+Nice=10
+IOSchedulingClass=idle

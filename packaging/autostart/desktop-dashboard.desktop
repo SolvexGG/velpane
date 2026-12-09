@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Velpane
+Comment=Modular desktop dashboard for Xfce
+Exec=sh -c "sleep 3 && $HOME/.local/bin/dashboard-update --render-only && exec $HOME/.local/bin/dashboard-widget"
+OnlyShowIn=XFCE;
+X-GNOME-Autostart-enabled=true
+Terminal=false

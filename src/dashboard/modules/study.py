@@ -1083,11 +1083,19 @@ def check_timer_finished(paths: AppPaths) -> bool:
     """Return True exactly once when a running timer hits 00:00."""
     state = load_timer_state(paths)
     if state["running"] and time.time() >= state["end_epoch"]:
+        completed_sec = max(0, int(state.get("duration_sec", 0)))
         state["running"] = False
         state["remaining_sec"] = 0
         state["end_epoch"] = 0.0
         state["alarm_ringing"] = True
         save_timer_state(paths, state)
+        if completed_sec >= 30:
+            try:
+                from .study_stats import record_study_minutes
+
+                record_study_minutes(paths, round(completed_sec / 60.0, 1))
+            except Exception:
+                pass
         return True
     return False
 

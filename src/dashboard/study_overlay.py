@@ -25,8 +25,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .config import AppPaths, load_config, save_config
+from .config import AppPaths, hex_to_rgb, load_config, save_config
 from .coaching_overlay import COACHING_EXTRA_CSS, CoachingCardController
+from .modules.study_stats import (
+    build_weekly_stats,
+    format_duration_short,
+    record_study_minutes,
+)
 from .modules.agenda import (
     add_task,
     build_agenda_snapshot,
@@ -652,6 +657,37 @@ def main(argv: list[str] | None = None) -> int:
             ctrl_row.pack_end(self.start_btn, False, False, 0)
             timer_card.pack_start(ctrl_row, False, False, 0)
             body.pack_start(timer_card, False, False, 0)
+
+            # --- CARD 1B: STUDY STREAK & WEEKLY HOURS MINI-CHART (Cairo, 0 MB idle RAM) ---
+            stats_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            stats_card.get_style_context().add_class("study-card")
+
+            st_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            st_lbl = Gtk.Label(label="WEEKLY STUDY")
+            st_lbl.get_style_context().add_class("study-section-lbl")
+            self.streak_lbl = Gtk.Label(label="○ 0d streak")
+            self.streak_lbl.get_style_context().add_class("study-hint")
+            self.week_total_lbl = Gtk.Label(label="7d: 0m")
+            self.week_total_lbl.get_style_context().add_class("study-hint")
+
+            quick_log_btn = Gtk.Button(label="+30m")
+            quick_log_btn.set_tooltip_text("Log 30 minutes of offline study to today's bar")
+            quick_log_btn.get_style_context().add_class("study-btn")
+            quick_log_btn.connect("clicked", self._on_quick_log_study, 30.0)
+
+            st_hdr.pack_start(st_lbl, False, False, 0)
+            st_hdr.pack_start(self.streak_lbl, False, False, 4)
+            st_hdr.pack_end(quick_log_btn, False, False, 0)
+            st_hdr.pack_end(self.week_total_lbl, False, False, 4)
+            stats_card.pack_start(st_hdr, False, False, 0)
+
+            self._weekly_stats: dict[str, Any] = build_weekly_stats(paths)
+            self.weekly_chart = Gtk.DrawingArea()
+            self.weekly_chart.set_size_request(-1, 74)
+            self.weekly_chart.connect("draw", self._on_draw_weekly_chart)
+            stats_card.pack_start(self.weekly_chart, False, False, 0)
+            self._sync_weekly_labels()
+            body.pack_start(stats_card, False, False, 0)
 
             # --- CARD 2: FINISH STUDY EARLY (AI 3-QUESTION GATE & URGENT BACKLOG EXIT) ---
             self.early_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -1543,8 +1579,120 @@ def main(argv: list[str] | None = None) -> int:
             manual_on = bool(study_cfg.get("focus_manual_active", False))
             self.manual_btn.set_label("Stop Manual Focus" if manual_on else "Start Focus Now")
 
+        def _sync_weekly_labels(self) -> None:
+            st = self._weekly_stats
+            cur = int(st.get("current_streak", 0))
+            best = int(st.get("best_streak", 0))
+            if cur > 0:
+                streak_txt = f"🔥 {cur}d streak" + (f" · Best {best}d" if best > cur else "")
+            else:
+                streak_txt = "○ 0d streak" + (f" · Best {best}d" if best > 0 else "")
+            self.streak_lbl.set_text(streak_txt)
+            tot_txt = format_duration_short(float(st.get("total_minutes", 0.0)))
+            today_txt = format_duration_short(float(st.get("today_minutes", 0.0)))
+            self.week_total_lbl.set_text(f"Today {today_txt} · 7d {tot_txt}")
+
+        def _refresh_weekly_stats(self) -> None:
+            self._weekly_stats = build_weekly_stats(paths)
+            self._sync_weekly_labels()
+            self.weekly_chart.queue_draw()
+
+        def _on_quick_log_study(self, _btn: Gtk.Button, minutes: float) -> None:
+            record_study_minutes(paths, minutes)
+            self._refresh_weekly_stats()
+
+        def _on_draw_weekly_chart(self, widget: Gtk.DrawingArea, cr: cairo.Context) -> bool:
+            alloc = widget.get_allocation()
+            w = max(1, float(alloc.width))
+            h = max(1, float(alloc.height))
+            st = self._weekly_stats
+            days = st.get("days", [])
+            if not days:
+                return False
+
+            scale_max = max(60.0, float(st.get("scale_max_minutes", 60.0)))
+            a1_r, a1_g, a1_b = hex_to_rgb(str(theme_surfaces.get("accent1", "#38BDF8")))
+            a2_r, a2_g, a2_b = hex_to_rgb(str(theme_surfaces.get("accent2", "#A855F7")))
+            txt_r, txt_g, txt_b = hex_to_rgb(str(theme_surfaces.get("text", "#E2E8F0")))
+            mut_r, mut_g, mut_b = hex_to_rgb(str(theme_surfaces.get("muted", "#94A3B8")))
+
+            pad_l = 6.0
+            pad_r = 6.0
+            pad_top = 14.0
+            pad_bot = 16.0
+            plot_w = max(10.0, w - pad_l - pad_r)
+            plot_h = max(10.0, h - pad_top - pad_bot)
+            base_y = pad_top + plot_h
+
+            # Subtle baseline and top scale guide
+            cr.set_line_width(1.0)
+            cr.set_source_rgba(mut_r, mut_g, mut_b, 0.22)
+            cr.move_to(pad_l, base_y)
+            cr.line_to(w - pad_r, base_y)
+            cr.stroke()
+
+            cr.set_source_rgba(mut_r, mut_g, mut_b, 0.10)
+            cr.move_to(pad_l, pad_top)
+            cr.line_to(w - pad_r, pad_top)
+            cr.stroke()
+
+            n = len(days)
+            slot_w = plot_w / n
+            bar_w = min(28.0, max(10.0, slot_w * 0.56))
+            rad = min(4.0, bar_w * 0.25)
+
+            cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+            for idx, day in enumerate(days):
+                mins = float(day.get("minutes", 0.0))
+                is_today = bool(day.get("is_today", False))
+                cx = pad_l + slot_w * (idx + 0.5)
+                bx = cx - bar_w / 2.0
+
+                if mins > 0:
+                    bh = max(4.0, (mins / scale_max) * plot_h)
+                    by = base_y - bh
+                    r = min(rad, bh / 2.0)
+                    cr.new_sub_path()
+                    cr.arc(bx + r, by + r, r, math.pi, 1.5 * math.pi)
+                    cr.arc(bx + bar_w - r, by + r, r, 1.5 * math.pi, 2.0 * math.pi)
+                    cr.line_to(bx + bar_w, base_y)
+                    cr.line_to(bx, base_y)
+                    cr.close_path()
+                    if is_today:
+                        cr.set_source_rgba(a2_r, a2_g, a2_b, 0.92)
+                    else:
+                        cr.set_source_rgba(a1_r, a1_g, a1_b, 0.78)
+                    cr.fill()
+
+                    # Compact value above bar
+                    val_txt = format_duration_short(mins)
+                    cr.set_font_size(8.5)
+                    ext = cr.text_extents(val_txt)
+                    cr.set_source_rgba(txt_r, txt_g, txt_b, 0.88 if is_today else 0.70)
+                    cr.move_to(cx - ext.width / 2.0, max(9.5, by - 3.0))
+                    cr.show_text(val_txt)
+                else:
+                    # Subtle empty tick bar
+                    cr.set_source_rgba(mut_r, mut_g, mut_b, 0.16)
+                    cr.rectangle(bx, base_y - 2.0, bar_w, 2.0)
+                    cr.fill()
+
+                # Weekday label
+                lbl = "Today" if is_today else str(day.get("label", ""))
+                cr.set_font_size(8.5)
+                ext = cr.text_extents(lbl)
+                if is_today:
+                    cr.set_source_rgba(a2_r, a2_g, a2_b, 0.95)
+                else:
+                    cr.set_source_rgba(mut_r, mut_g, mut_b, 0.78)
+                cr.move_to(cx - ext.width / 2.0, h - 3.0)
+                cr.show_text(lbl)
+
+            return False
+
         def _on_tick(self) -> bool:
             if check_timer_finished(paths):
+                self._refresh_weekly_stats()
                 play_event_sound(paths, config, "alarm", force=True)
                 notify = shutil.which("notify-send")
                 if notify:

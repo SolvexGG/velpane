@@ -314,6 +314,192 @@ def launch_local_agent_target(
         return {"ok": False, "error": f"Failed to open terminal for {name}: {exc}"}
 
 
+def _atomic_write_text(path: Path, text: str, *, mode: int = 0o600) -> None:
+    """Atomically write a UTF-8 config file with owner-only permissions."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_file():
+        backup = path.with_name(f"{path.name}.bak.velpane")
+        if not backup.exists():
+            try:
+                shutil.copy2(path, backup)
+            except OSError:
+                pass
+    tmp = path.with_name(f".{path.name}.velpane.tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    os.replace(tmp, path)
+
+
+def _upsert_yaml_section_entry(raw_text: str, section: str, entry_key: str, entry_lines: list[str]) -> str:
+    """Insert or replace a 2-space-indented entry under a top-level YAML mapping without PyYAML."""
+    lines = raw_text.splitlines()
+    sec_header = f"{section}:"
+    sec_idx: int | None = None
+    for idx, line in enumerate(lines):
+        if line.rstrip() == sec_header:
+            sec_idx = idx
+            break
+
+    block = [f"  {entry_key}:", *entry_lines]
+    if sec_idx is None:
+        out = list(lines)
+        if out and out[-1].strip():
+            out.append("")
+        out.append(sec_header)
+        out.extend(block)
+        return "\n".join(out) + "\n"
+
+    # Find the end of the top-level section
+    sec_end = len(lines)
+    for idx in range(sec_idx + 1, len(lines)):
+        s = lines[idx]
+        if s and not s[0].isspace() and not s.lstrip().startswith("#"):
+            sec_end = idx
+            break
+
+    # Check if entry_key already exists inside [sec_idx+1, sec_end)
+    key_prefix = f"  {entry_key}:"
+    entry_start: int | None = None
+    for idx in range(sec_idx + 1, sec_end):
+        if lines[idx].rstrip() == key_prefix or lines[idx].startswith(key_prefix + " "):
+            entry_start = idx
+            break
+
+    if entry_start is not None:
+        entry_end = sec_end
+        for idx in range(entry_start + 1, sec_end):
+            s = lines[idx]
+            if s.strip() and not s.startswith("    ") and not s.lstrip().startswith("#"):
+                entry_end = idx
+                break
+        new_lines = lines[:entry_start] + block + lines[entry_end:]
+    else:
+        insert_at = sec_end
+        while insert_at > sec_idx + 1 and not lines[insert_at - 1].strip():
+            insert_at -= 1
+        new_lines = lines[:insert_at] + block + lines[insert_at:]
+
+    return "\n".join(new_lines) + "\n"
+
+
+def configure_local_agent_mcp(
+    agent_id: str,
+    mcp_endpoint: str,
+    *,
+    config_path: Path | None = None,
+    server_name: str = "velpane",
+) -> dict[str, Any]:
+    """Register Velpane Coaching MCP in a local agent's config using env-var auth (never hardcoded tokens)."""
+    cid = str(agent_id or "").strip().lower()
+    endpoint = str(mcp_endpoint or "").strip() or "http://127.0.0.1:17421/mcp"
+    sname = str(server_name or "velpane").strip() or "velpane"
+
+    if cid == "opencode":
+        cfg_file = config_path or (Path.home() / ".config/opencode/opencode.json")
+        data: dict[str, Any] = {}
+        if cfg_file.is_file():
+            try:
+                loaded = json.loads(cfg_file.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    data = loaded
+            except (OSError, json.JSONDecodeError) as exc:
+                return {"ok": False, "error": f"Could not parse {cfg_file}: {exc}"}
+        mcp_root = data.setdefault("mcp", {})
+        if not isinstance(mcp_root, dict):
+            mcp_root = {}
+            data["mcp"] = mcp_root
+        entry = {
+            "type": "remote",
+            "url": endpoint,
+            "oauth": False,
+            "protocol": "legacy",
+            "headers": {
+                "Authorization": "Bearer {env:VELPANE_MCP_TOKEN}",
+            },
+        }
+        # Support OpenCode v2 ("mcp.servers.<name>") by default; preserve v1 layout if already populated without "servers".
+        if "servers" in mcp_root or not any(
+            isinstance(v, dict) and "type" in v for v in mcp_root.values()
+        ):
+            servers = mcp_root.setdefault("servers", {})
+            if not isinstance(servers, dict):
+                servers = {}
+                mcp_root["servers"] = servers
+            servers[sname] = entry
+        else:
+            mcp_root[sname] = entry
+        try:
+            _atomic_write_text(cfg_file, json.dumps(data, indent=2) + "\n", mode=0o600)
+        except OSError as exc:
+            return {"ok": False, "error": f"Failed writing {cfg_file}: {exc}"}
+        return {
+            "ok": True,
+            "agent": "opencode",
+            "config_path": str(cfg_file),
+            "message": f"Configured '{sname}' MCP in {cfg_file.name} (env-var auth).",
+        }
+
+    if cid == "goose":
+        cfg_file = config_path or (Path.home() / ".config/goose/config.yaml")
+        raw = cfg_file.read_text(encoding="utf-8") if cfg_file.is_file() else ""
+        entry_lines = [
+            "    enabled: true",
+            "    type: streamable_http",
+            f"    name: {sname}",
+            "    description: Velpane Coaching Mode MCP server",
+            f"    uri: {endpoint}",
+            "    headers:",
+            '      Authorization: "Bearer ${VELPANE_MCP_TOKEN}"',
+        ]
+        updated = _upsert_yaml_section_entry(raw, "extensions", sname, entry_lines)
+        try:
+            _atomic_write_text(cfg_file, updated, mode=0o600)
+        except OSError as exc:
+            return {"ok": False, "error": f"Failed writing {cfg_file}: {exc}"}
+        return {
+            "ok": True,
+            "agent": "goose",
+            "config_path": str(cfg_file),
+            "message": f"Configured '{sname}' extension in {cfg_file.name} (env-var auth).",
+        }
+
+    if cid == "hermes":
+        cfg_file = config_path or (Path.home() / ".hermes/config.yaml")
+        raw = cfg_file.read_text(encoding="utf-8") if cfg_file.is_file() else ""
+        entry_lines = [
+            f"    url: {endpoint}",
+            "    headers:",
+            '      Authorization: "Bearer ${VELPANE_MCP_TOKEN}"',
+        ]
+        updated = _upsert_yaml_section_entry(raw, "mcp_servers", sname, entry_lines)
+        try:
+            _atomic_write_text(cfg_file, updated, mode=0o600)
+        except OSError as exc:
+            return {"ok": False, "error": f"Failed writing {cfg_file}: {exc}"}
+        return {
+            "ok": True,
+            "agent": "hermes",
+            "config_path": str(cfg_file),
+            "message": f"Configured '{sname}' MCP in ~/.hermes/{cfg_file.name} (env-var auth).",
+        }
+
+    return {
+        "ok": True,
+        "agent": cid or "custom",
+        "config_path": "",
+        "message": f"{cid or 'Agent'} receives VELPANE_MCP_URL & VELPANE_MCP_TOKEN via env on Open.",
+    }
+
+
 def chats_file(paths: AppPaths) -> Path:
     return paths.data_dir / "agent_chats.json"
 

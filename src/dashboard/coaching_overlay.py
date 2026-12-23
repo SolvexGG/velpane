@@ -19,7 +19,11 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 
-from .agent_backend import launch_local_agent_target, list_local_agent_targets
+from .agent_backend import (
+    configure_local_agent_mcp,
+    launch_local_agent_target,
+    list_local_agent_targets,
+)
 from .config import AppPaths, load_config, save_config
 from .modules.coaching_capture import (
     capture_region_png,
@@ -581,6 +585,11 @@ class CoachingCardController:
         self._local_launch_mode_cb.append("desktop", "Desktop App")
         self._local_launch_mode_cb.set_active_id(str(cfg.get("local_agent_launch_mode", "terminal")))
 
+        local_cfg_btn = Gtk.Button(label="⚙ MCP")
+        local_cfg_btn.set_tooltip_text("Auto-configure Velpane Coaching MCP in this agent's config (uses env-var auth)")
+        local_cfg_btn.get_style_context().add_class("study-btn")
+        local_cfg_btn.connect("clicked", self._on_configure_local_mcp)
+
         local_launch_btn = Gtk.Button(label="Open")
         local_launch_btn.set_tooltip_text("Launch selected local CLI harness or its desktop app")
         local_launch_btn.get_style_context().add_class("study-btn")
@@ -589,6 +598,7 @@ class CoachingCardController:
         self._local_agent_row.pack_start(self._local_agent_cb, True, True, 0)
         self._local_agent_row.pack_start(self._local_launch_mode_cb, False, False, 0)
         self._local_agent_row.pack_end(local_launch_btn, False, False, 0)
+        self._local_agent_row.pack_end(local_cfg_btn, False, False, 0)
         panel.pack_start(self._local_agent_row, False, False, 0)
 
         # Row 4: Start/Stop + Copy MCP Info + Manual Capture
@@ -712,6 +722,20 @@ class CoachingCardController:
             self._flash(f"Opened {res.get('name', tid)} in {kind}.", False)
         else:
             self._flash(str(res.get("error") or "Failed to launch local agent."), True)
+
+    def _on_configure_local_mcp(self, *_args: Any) -> None:
+        tid = self._local_agent_cb.get_active_id() or ""
+        if not tid:
+            self._flash("Select a local agent harness first.", True)
+            return
+        cfg = load_config(self.paths)
+        port = int(cfg.get("study", {}).get("coaching", {}).get("mcp_port", 17421))
+        local_ep = self.mcp.local_endpoint if self.mcp is not None else f"http://127.0.0.1:{port}/mcp"
+        res = configure_local_agent_mcp(tid, local_ep)
+        if res.get("ok"):
+            self._flash(str(res.get("message") or f"Configured MCP for {tid}."), False)
+        else:
+            self._flash(str(res.get("error") or f"Failed to configure MCP for {tid}."), True)
 
     def _sync_folder_indicator(self, folder_path: str) -> None:
         cleaned = str(folder_path or "").strip()

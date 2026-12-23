@@ -21,6 +21,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             python3-gi \
             python3-cairo \
+            python3-pil \
             gir1.2-gtk-3.0 \
             gir1.2-vte-2.91 \
             xvfb

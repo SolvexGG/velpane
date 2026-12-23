@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -15,6 +16,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from dashboard.agent_backend import (  # noqa: E402
+    configure_local_agent_mcp,
     find_desktop_app_launcher,
     launch_local_agent_target,
     list_local_agent_targets,
@@ -154,6 +156,49 @@ class TestCoachingAndOverlayQoL(unittest.TestCase):
             # Near bottom edge -> '∧'
             bx, by, b_arrow = fn(650, 710, 44, 0, 0, 1366, 768)
             self.assertEqual((bx, by, b_arrow), (650, 768 - 44 - 6, "∧"))
+
+    def test_configure_local_agent_mcp_opencode_goose_hermes_and_pi(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+
+            # OpenCode v2 merge (preserves existing servers, uses env-var auth, mode 0600)
+            oc = tdir / "opencode.json"
+            oc.write_text(json.dumps({"mcp": {"servers": {"browse": {"type": "local"}}}}), encoding="utf-8")
+            res_oc = configure_local_agent_mcp("opencode", "http://127.0.0.1:17421/mcp", config_path=oc)
+            self.assertTrue(res_oc["ok"])
+            oc_data = json.loads(oc.read_text(encoding="utf-8"))
+            self.assertIn("browse", oc_data["mcp"]["servers"])
+            vel = oc_data["mcp"]["servers"]["velpane"]
+            self.assertEqual(vel["url"], "http://127.0.0.1:17421/mcp")
+            self.assertFalse(vel["oauth"])
+            self.assertEqual(vel["headers"]["Authorization"], "Bearer {env:VELPANE_MCP_TOKEN}")
+            self.assertEqual(oc.stat().st_mode & 0o777, 0o600)
+
+            # Goose YAML upsert under extensions:
+            goose = tdir / "goose.yaml"
+            goose.write_text("extensions:\n  developer:\n    enabled: true\n", encoding="utf-8")
+            res_g = configure_local_agent_mcp("goose", "http://127.0.0.1:17421/mcp", config_path=goose)
+            self.assertTrue(res_g["ok"])
+            g_txt = goose.read_text(encoding="utf-8")
+            self.assertIn("developer:", g_txt)
+            self.assertIn("  velpane:", g_txt)
+            self.assertIn("uri: http://127.0.0.1:17421/mcp", g_txt)
+            self.assertIn("${VELPANE_MCP_TOKEN}", g_txt)
+
+            # Hermes YAML upsert under mcp_servers:
+            hermes = tdir / "hermes.yaml"
+            hermes.write_text("# comment\nmodel: test\n", encoding="utf-8")
+            res_h = configure_local_agent_mcp("hermes", "http://127.0.0.1:17421/mcp", config_path=hermes)
+            self.assertTrue(res_h["ok"])
+            h_txt = hermes.read_text(encoding="utf-8")
+            self.assertIn("mcp_servers:", h_txt)
+            self.assertIn("  velpane:", h_txt)
+            self.assertIn("url: http://127.0.0.1:17421/mcp", h_txt)
+
+            # Pi fallback (env-injected)
+            res_pi = configure_local_agent_mcp("pi", "http://127.0.0.1:17421/mcp")
+            self.assertTrue(res_pi["ok"])
+            self.assertIn("VELPANE_MCP_TOKEN", res_pi["message"])
 
 if __name__ == "__main__":
     unittest.main()

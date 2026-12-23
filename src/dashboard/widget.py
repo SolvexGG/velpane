@@ -1211,9 +1211,8 @@ def main() -> int:
             _min_w, nat_w = self.get_preferred_width()
             _min_h, nat_h = self.get_preferred_height()
             bm = 0 if self._collapsed else self._bloom_margin
-            # Keep a clean balanced breathing gap (floor 12px) so rounded border + neon aura never clip at 0px
-            vis_mx = max(12, int(layout.get("margin_x", 16)))
-            vis_my = max(12, int(layout.get("margin_y", 16)))
+            vis_mx = max(0, int(layout.get("margin_x", 16)))
+            vis_my = max(0, int(layout.get("margin_y", 16)))
             anchor = str(layout.get("anchor", "top_right"))
 
             if self._collapsed:
@@ -1230,13 +1229,12 @@ def main() -> int:
             else:
                 cur_w, cur_h = self.get_size()
                 w = max(int(layout.get("width", 340)) + 2 * bm, nat_w, cur_w)
-                h = max(120, min(nat_h, max(cur_h, ah + 2 * bm)))
+                h = cur_h if cur_h >= 120 else max(120, min(nat_h, ah))
+                h = min(h, ah)
                 vis_w = max(40, w - 2 * bm)
                 vis_h = max(40, h - 2 * bm)
-                is_tall = vis_h >= (ah - 2 * vis_my - 12)
-                avail_my = max(0, (ah - vis_h) // 2)
-                # Balance horizontal edge gap with vertical breathing room for tall cards
-                eff_mx = max(10, min(vis_mx, max(10, avail_my + 2))) if is_tall else vis_mx
+                max_vx = ax + max(0, aw - vis_w)
+                max_vy = ay + max(0, ah - vis_h)
 
                 cx = layout.get("custom_x")
                 cy = layout.get("custom_y")
@@ -1244,16 +1242,16 @@ def main() -> int:
                 if has_custom:
                     x, y = int(cx), int(cy)
                 else:
-                    vx_target = (ax + eff_mx) if "left" in anchor else (ax + aw - vis_w - eff_mx)
-                    if is_tall:
-                        vy_target = ay + avail_my
-                    elif "bottom" in anchor:
+                    vx_target = (ax + vis_mx) if "left" in anchor else (ax + aw - vis_w - vis_mx)
+                    if "bottom" in anchor:
                         vy_target = ay + ah - vis_h - vis_my
                     else:
                         vy_target = ay + vis_my
+                    vx_target = max(ax, min(max_vx, vx_target))
+                    vy_target = max(ay, min(max_vy, vy_target))
                     x, y = vx_target - bm, vy_target - bm
 
-                # Snap the VISIBLE card (inset by bm) inside the workarea with symmetric margins
+                # Snap the VISIBLE card (inset by bm) inside the workarea while honoring user margins
                 vx, vy = snap_position(
                     x + bm,
                     y + bm,
@@ -1263,14 +1261,14 @@ def main() -> int:
                     ay,
                     aw,
                     ah,
-                    margin_x=eff_mx,
-                    margin_y=avail_my if is_tall else vis_my,
+                    margin_x=vis_mx,
+                    margin_y=vis_my,
                     threshold=int(layout.get("snap_distance_px", 22)),
                     enabled=bool(layout.get("snap_to_edges", True)),
                 )
+                vx = max(ax, min(max_vx, vx))
+                vy = max(ay, min(max_vy, vy))
                 x, y = vx - bm, vy - bm
-                if is_tall and not has_custom:
-                    y = ay + avail_my - bm
             self.move(x, y)
             cur_w, cur_h = self.get_size()
             self._sync_aura_window(x, y, cur_w, cur_h)
@@ -1633,8 +1631,8 @@ def main() -> int:
                 raw_x = int(event.x_root) - self._drag_offset_x
                 raw_y = int(event.y_root) - self._drag_offset_y
                 bm = 0 if self._collapsed else self._bloom_margin
-                vis_mx = max(12, int(layout.get("margin_x", 16)))
-                vis_my = max(12, int(layout.get("margin_y", 16)))
+                vis_mx = max(0, int(layout.get("margin_x", 16)))
+                vis_my = max(0, int(layout.get("margin_y", 16)))
                 vx, vy = snap_position(
                     raw_x + bm,
                     raw_y + bm,
@@ -2099,8 +2097,8 @@ def main() -> int:
                 w = int(self.config.get("layout", {}).get("width", 340)) + 2 * self._bloom_margin
                 _min_h, nat_h = self.root_box.get_preferred_height_for_width(w)
                 _, _, _, work_h = self._get_workarea()
-                vis_my = max(12, int(self.config.get("layout", {}).get("margin_y", 16)))
-                max_win_h = max(160, work_h - 2 * vis_my + 2 * self._bloom_margin)
+                vis_my = max(0, int(self.config.get("layout", {}).get("margin_y", 16)))
+                max_win_h = max(160, min(work_h, work_h - 2 * vis_my + 2 * self._bloom_margin))
                 self.resize(w, max(1, min(nat_h, max_win_h)))
             GLib.idle_add(self._reposition)
             return False

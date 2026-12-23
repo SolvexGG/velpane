@@ -827,6 +827,9 @@ def main() -> int:
 
         def _on_layout_slider(self, scale: Gtk.Scale, key: str) -> None:
             self.config["layout"][key] = int(scale.get_value())
+            if key in ("margin_x", "margin_y"):
+                self.config["layout"]["custom_x"] = None
+                self.config["layout"]["custom_y"] = None
             self._commit(debounce_ms=75)
 
         def _on_layout_switch(self, sw: Gtk.Switch, _pspec: Any, key: str) -> None:

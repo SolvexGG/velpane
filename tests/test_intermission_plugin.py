@@ -65,6 +65,52 @@ class TestIntermissionPlugin(unittest.TestCase):
             missing = pathlib.Path(tmp) / "does_not_exist.mp4"
             self.assertEqual(mod.play_intermission(missing), 1)
 
+    def test_intermission_ctl_install_enable_and_preview(self) -> None:
+        import sys
+        if str(ROOT / "src") not in sys.path:
+            sys.path.insert(0, str(ROOT / "src"))
+        from dashboard.modules.intermission_ctl import (
+            clamp_volume,
+            install_clip_file,
+            preview_intermission_clip,
+            set_intermission_enabled,
+        )
+
+        self.assertEqual(clamp_volume(250), 200)
+        self.assertEqual(clamp_volume(-10), 0)
+        self.assertEqual(clamp_volume("135"), 135)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = pathlib.Path(tmp)
+            idir = tdir / "intermission"
+            sdir = tdir / "systemd"
+            src_clip = tdir / "sample.mp4"
+            src_clip.write_bytes(b"fake-mp4-bytes")
+
+            res_copy = install_clip_file(src_clip, "start", install_dir=idir)
+            self.assertTrue(res_copy["ok"])
+            self.assertTrue((idir / "velpane_break_start.mp4").is_file())
+
+            res_en = set_intermission_enabled(
+                True,
+                volume=140,
+                install_dir=idir,
+                systemd_dir=sdir,
+                run_systemctl=False,
+            )
+            self.assertTrue(res_en["ok"])
+            unit_txt = (sdir / "velpane-intermission.service").read_text(encoding="utf-8")
+            self.assertIn("VELPANE_INTERMISSION_VOLUME=140", unit_txt)
+            self.assertTrue((idir / "velpane_intermission_daemon.py").is_file())
+
+            with mock.patch("dashboard.modules.intermission_ctl.subprocess.Popen") as popen_mock:
+                res_prev = preview_intermission_clip("start", volume=140, install_dir=idir)
+                self.assertTrue(res_prev["ok"])
+                self.assertIn("--test-start", popen_mock.call_args[0][0])
+
+            res_dis = set_intermission_enabled(False, install_dir=idir, systemd_dir=sdir, run_systemctl=False)
+            self.assertTrue(res_dis["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1853,7 +1853,136 @@ def main() -> int:
             note.set_selectable(True)
             note.set_xalign(0.0)
             box.pack_start(note, False, False, 2)
+
+            # Optional Study Mode Intermission Video Plugin section
+            sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+            box.pack_start(sep, False, False, 4)
+
+            im_hdr = Gtk.Label(label="OPTIONAL: STUDY BREAK INTERMISSION CLIPS")
+            im_hdr.set_xalign(0.0)
+            box.pack_start(im_hdr, False, False, 0)
+
+            from .modules.intermission_ctl import get_intermission_status
+
+            im_cfg = st.setdefault("intermission", {})
+            im_stat = get_intermission_status()
+
+            im_grid = Gtk.Grid(column_spacing=12, row_spacing=8)
+
+            self._im_enable_sw = Gtk.Switch()
+            self._im_enable_sw.set_active(bool(im_stat["service_active"] or im_cfg.get("enabled", False)))
+            self._im_enable_sw.set_halign(Gtk.Align.START)
+            self._im_enable_sw.connect("notify::active", self._on_intermission_toggle)
+            self._row(im_grid, 0, "Enable Intermission Service", self._im_enable_sw)
+
+            start_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            pick_start_btn = Gtk.Button(label="Choose Break Start Clip…")
+            pick_start_btn.connect("clicked", self._on_pick_intermission_clip, "start")
+            test_start_btn = Gtk.Button(label="▶ Test Start")
+            test_start_btn.connect("clicked", self._on_test_intermission_clip, "start")
+            self._im_start_lbl = Gtk.Label(label="Ready" if im_stat["start_clip_ready"] else "Not set")
+            start_row.pack_start(pick_start_btn, False, False, 0)
+            start_row.pack_start(test_start_btn, False, False, 0)
+            start_row.pack_start(self._im_start_lbl, False, False, 4)
+            self._row(im_grid, 1, "Break Start Video", start_row)
+
+            end_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            pick_end_btn = Gtk.Button(label="Choose Break End Clip…")
+            pick_end_btn.connect("clicked", self._on_pick_intermission_clip, "end")
+            test_end_btn = Gtk.Button(label="▶ Test End")
+            test_end_btn.connect("clicked", self._on_test_intermission_clip, "end")
+            self._im_end_lbl = Gtk.Label(label="Ready" if im_stat["end_clip_ready"] else "Not set")
+            end_row.pack_start(pick_end_btn, False, False, 0)
+            end_row.pack_start(test_end_btn, False, False, 0)
+            end_row.pack_start(self._im_end_lbl, False, False, 4)
+            self._row(im_grid, 2, "Break End Video", end_row)
+
+            self._im_vol_slider = self._make_slider(0, 200, 5, float(im_cfg.get("volume", 125)), digits=0)
+            self._im_vol_slider.connect("value-changed", self._on_intermission_volume)
+            self._row(im_grid, 3, "Clip Volume (%)", self._im_vol_slider)
+
+            box.pack_start(im_grid, False, False, 0)
+
+            player_txt = im_stat["player"] or "none detected (install mpv)"
+            self._im_status_lbl = Gtk.Label(
+                label=f"Player: {player_txt} · Clips folder: {im_stat['install_dir']}"
+            )
+            self._im_status_lbl.set_line_wrap(True)
+            self._im_status_lbl.set_xalign(0.0)
+            box.pack_start(self._im_status_lbl, False, False, 2)
             return box
+
+        def _on_intermission_toggle(self, sw: Gtk.Switch, _pspec: Any) -> None:
+            from .modules.intermission_ctl import set_intermission_enabled
+
+            enabled = bool(sw.get_active())
+            vol = int(self._im_vol_slider.get_value()) if hasattr(self, "_im_vol_slider") else 125
+            st = self.config.setdefault("study", {})
+            im_cfg = st.setdefault("intermission", {})
+            im_cfg["enabled"] = enabled
+            im_cfg["volume"] = vol
+            if enabled:
+                allowed = st.setdefault("allowed_apps", [])
+                lower_set = {str(x).lower() for x in allowed}
+                for p in ("mpv", "vlc", "ffplay"):
+                    if p not in lower_set:
+                        allowed.append(p)
+                if hasattr(self, "study_apps_entry"):
+                    self.study_apps_entry.set_text(", ".join(allowed))
+            self._commit(debounce_ms=50)
+            res = set_intermission_enabled(enabled, volume=vol)
+            if res.get("ok"):
+                self._im_status_lbl.set_text(str(res.get("message") or "Updated."))
+            else:
+                self._im_status_lbl.set_text(str(res.get("error") or "Failed to update service."))
+
+        def _on_intermission_volume(self, scale: Gtk.Scale) -> None:
+            from .modules.intermission_ctl import set_intermission_enabled
+
+            vol = int(scale.get_value())
+            im_cfg = self.config.setdefault("study", {}).setdefault("intermission", {})
+            im_cfg["volume"] = vol
+            self._commit(debounce_ms=120)
+            if self._im_enable_sw.get_active():
+                set_intermission_enabled(True, volume=vol)
+
+        def _on_pick_intermission_clip(self, _btn: Gtk.Button, kind: str) -> None:
+            from .modules.intermission_ctl import install_clip_file
+
+            dlg = Gtk.FileChooserDialog(
+                title=f"Select Break {'Start' if kind == 'start' else 'End'} Video Clip",
+                parent=self,
+                action=Gtk.FileChooserAction.OPEN,
+            )
+            dlg.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_OPEN, Gtk.ResponseType.OK)
+            flt = Gtk.FileFilter()
+            flt.set_name("Video files (*.mp4, *.webm, *.mkv, *.mov)")
+            for pat in ("*.mp4", "*.webm", "*.mkv", "*.mov", "*.MP4", "*.WEBM", "*.MKV", "*.MOV"):
+                flt.add_pattern(pat)
+            dlg.add_filter(flt)
+            if dlg.run() == Gtk.ResponseType.OK:
+                chosen = dlg.get_filename() or ""
+                if chosen:
+                    res = install_clip_file(chosen, kind)
+                    if res.get("ok"):
+                        if kind == "start":
+                            self._im_start_lbl.set_text("Ready")
+                        else:
+                            self._im_end_lbl.set_text("Ready")
+                        self._im_status_lbl.set_text(f"Installed {kind} clip -> {res['dest']}")
+                    else:
+                        self._im_status_lbl.set_text(str(res.get("error") or "Failed to copy clip."))
+            dlg.destroy()
+
+        def _on_test_intermission_clip(self, _btn: Gtk.Button, kind: str) -> None:
+            from .modules.intermission_ctl import preview_intermission_clip
+
+            vol = int(self._im_vol_slider.get_value()) if hasattr(self, "_im_vol_slider") else 125
+            res = preview_intermission_clip(kind, volume=vol)
+            if res.get("ok"):
+                self._im_status_lbl.set_text(f"Previewing {kind} clip…")
+            else:
+                self._im_status_lbl.set_text(str(res.get("error") or "Could not preview clip."))
 
         def _on_study_sched_switch(self, sw: Gtk.Switch, _pspec: Any) -> None:
             self.config.setdefault("study", {})["schedule_enabled"] = bool(sw.get_active())

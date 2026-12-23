@@ -166,6 +166,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "weekly_remediate_pct": 65,
             "preferred_channels": [],
         },
+        "intermission": {
+            "enabled": False,
+            "volume": 125,
+        },
     },
     "customization": {
         "performance_profile": "low_spec",  # low_spec | balanced | high_end

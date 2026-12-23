@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import AppPaths, load_config, save_config
+from .coaching_overlay import COACHING_EXTRA_CSS, CoachingCardController
 from .modules.agenda import (
     add_task,
     build_agenda_snapshot,
@@ -106,6 +107,39 @@ window {{
     background-color: {rgba_css(s['accent1'], 0.24)};
     border-color: {rgba_css(s['accent1'], 0.65)};
     color: #FFFFFF;
+}}
+.study-mini-btn {{
+    background-color: {rgba_css(s['accent1'], 0.20)};
+    border: 1px solid {rgba_css(s['accent1'], 0.65)};
+    border-radius: 8px;
+    color: {s['text']};
+    padding: 0;
+    min-width: 32px;
+    min-height: 32px;
+    font-size: 16px;
+    font-weight: 800;
+}}
+.study-mini-btn:hover {{
+    background-color: {rgba_css(s['accent1'], 0.36)};
+    color: #FFFFFF;
+}}
+.coach-folder-selected {{
+    background-color: transparent;
+    border-top: none;
+    border-left: none;
+    border-right: none;
+    border-bottom: 1px dotted {s['accent2']};
+    border-radius: 0;
+    padding: 0 2px 1px 2px;
+    min-height: 0;
+    min-width: 0;
+    font-size: 10px;
+    font-weight: 600;
+    color: {s['accent2']};
+}}
+.coach-folder-selected:hover {{
+    color: {s['text']};
+    border-bottom-color: {s['text']};
 }}
 .study-primary-btn {{
     background-color: {rgba_css(s['accent1'], 0.22)};
@@ -293,7 +327,41 @@ window {{
     color: #FFFFFF;
 }}
 """
-    return css.encode("utf-8")
+    return (css + COACHING_EXTRA_CSS).encode("utf-8")
+
+
+def snap_mini_to_edge(
+    x: int,
+    y: int,
+    size: int,
+    mon_x: int,
+    mon_y: int,
+    mon_w: int,
+    mon_h: int,
+    margin: int = 6,
+) -> tuple[int, int, str]:
+    """Snap a minimized floating box to the nearest monitor edge and return (x, y, arrow_label)."""
+    min_x = mon_x + margin
+    max_x = max(min_x, mon_x + mon_w - size - margin)
+    min_y = mon_y + margin
+    max_y = max(min_y, mon_y + mon_h - size - margin)
+    cx = max(min_x, min(max_x, int(x)))
+    cy = max(min_y, min(max_y, int(y)))
+
+    dists = {
+        "right": (mon_x + mon_w) - (cx + size),
+        "left": cx - mon_x,
+        "top": cy - mon_y,
+        "bottom": (mon_y + mon_h) - (cy + size),
+    }
+    edge = min(dists, key=lambda k: dists[k])
+    if edge == "left":
+        return min_x, cy, ">"
+    if edge == "top":
+        return cx, min_y, "∨"
+    if edge == "bottom":
+        return cx, max_y, "∧"
+    return max_x, cy, "<"
 
 
 def _rounded_rect(cr: Any, x: float, y: float, w: float, h: float, r: float) -> None:
@@ -446,9 +514,40 @@ def main(argv: list[str] | None = None) -> int:
             self.connect("button-release-event", self._on_button_release)
             self.connect("destroy", self._on_destroy)
 
+            self._minimized: bool = False
+            self._saved_geom: tuple[int, int, int, int] | None = None
+
+            root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            self.add(root_box)
+
             outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             outer.get_style_context().add_class("study-inner")
-            self.add(outer)
+            self._full_box = outer
+            root_box.pack_start(outer, True, True, 0)
+
+            self._mini_dragging: bool = False
+            self._mini_dragged: bool = False
+            self._mini_press_root: tuple[float, float] = (0.0, 0.0)
+            self._mini_press_win: tuple[int, int] = (0, 0)
+
+            mini_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            mini_box.set_border_width(6)
+            mini_box.set_no_show_all(True)
+            mini_expand_btn = Gtk.Button(label="<")
+            mini_expand_btn.set_tooltip_text("Click to expand Study Mode · Drag to any screen edge")
+            mini_expand_btn.get_style_context().add_class("study-mini-btn")
+            mini_expand_btn.add_events(
+                Gdk.EventMask.BUTTON_PRESS_MASK
+                | Gdk.EventMask.POINTER_MOTION_MASK
+                | Gdk.EventMask.BUTTON_RELEASE_MASK
+            )
+            mini_expand_btn.connect("button-press-event", self._on_mini_press)
+            mini_expand_btn.connect("motion-notify-event", self._on_mini_motion)
+            mini_expand_btn.connect("button-release-event", self._on_mini_release)
+            mini_box.pack_start(mini_expand_btn, True, True, 0)
+            self._mini_expand_btn = mini_expand_btn
+            self._mini_box = mini_box
+            root_box.pack_start(mini_box, True, True, 0)
 
             # Header
             hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -470,7 +569,13 @@ def main(argv: list[str] | None = None) -> int:
 
             hdr.pack_start(title, False, False, 0)
             hdr.pack_start(self.focus_badge, False, False, 4)
+            min_btn = Gtk.Button(label="—")
+            min_btn.set_tooltip_text("Minimize to compact tab")
+            min_btn.get_style_context().add_class("study-btn")
+            min_btn.connect("clicked", self._on_toggle_minimize)
+
             hdr.pack_end(close_btn, False, False, 0)
+            hdr.pack_end(min_btn, False, False, 0)
             hdr.pack_end(self.snap_btn, False, False, 0)
             outer.pack_start(hdr, False, False, 0)
 
@@ -816,6 +921,13 @@ def main(argv: list[str] | None = None) -> int:
             self.agenda_panel.set_no_show_all(True)
             agenda_card.pack_start(self.agenda_panel, False, False, 0)
             body.pack_start(agenda_card, False, False, 0)
+
+            # --- CARD 6: COACHING MODE (MCP + PYQ CAPTURE + 1-3-5-7 REGIMEN) ---
+            self._coaching_ctrl = CoachingCardController(
+                paths,
+                on_flash_status=lambda m, err: self._flash_status(m, is_error=err),
+            )
+            body.pack_start(self._coaching_ctrl.card, False, False, 0)
 
             # Footer status
             self.status_lbl = Gtk.Label(label=f"Brave Sync: http://127.0.0.1:{sync_port}/study-status · Esc close")
@@ -1633,8 +1745,97 @@ def main(argv: list[str] | None = None) -> int:
             self.present()
             return False
 
+        def _current_monitor_workarea(self) -> tuple[int, int, int, int]:
+            display = Gdk.Display.get_default()
+            if display is not None:
+                gdk_win = self.get_window()
+                mon = (
+                    display.get_monitor_at_window(gdk_win)
+                    if gdk_win is not None
+                    else display.get_primary_monitor() or display.get_monitor(0)
+                )
+                if mon is not None:
+                    wa = mon.get_workarea()
+                    return int(wa.x), int(wa.y), int(wa.width), int(wa.height)
+            scr = self.get_screen()
+            if scr is not None:
+                return 0, 0, int(scr.get_width()), int(scr.get_height())
+            return 0, 0, 1366, 768
+
+        def _snap_mini_box(self, x: int, y: int) -> None:
+            mx, my, mw, mh = self._current_monitor_workarea()
+            nx, ny, arrow = snap_mini_to_edge(x, y, 44, mx, my, mw, mh)
+            self._mini_expand_btn.set_label(arrow)
+            self.move(nx, ny)
+
+        def _on_mini_press(self, _w: Any, ev: Any) -> bool:
+            if ev.button != 1:
+                return False
+            self._mini_dragging = True
+            self._mini_dragged = False
+            self._mini_press_root = (float(ev.x_root), float(ev.y_root))
+            wx, wy = self.get_position()
+            self._mini_press_win = (int(wx), int(wy))
+            return True
+
+        def _on_mini_motion(self, _w: Any, ev: Any) -> bool:
+            if not self._mini_dragging:
+                return False
+            dx = float(ev.x_root) - self._mini_press_root[0]
+            dy = float(ev.y_root) - self._mini_press_root[1]
+            if not self._mini_dragged and (abs(dx) >= 6.0 or abs(dy) >= 6.0):
+                self._mini_dragged = True
+            if self._mini_dragged:
+                self.move(int(round(self._mini_press_win[0] + dx)), int(round(self._mini_press_win[1] + dy)))
+                return True
+            return False
+
+        def _on_mini_release(self, _w: Any, ev: Any) -> bool:
+            if ev.button != 1 or not self._mini_dragging:
+                return False
+            self._mini_dragging = False
+            if self._mini_dragged:
+                self._mini_dragged = False
+                cx, cy = self.get_position()
+                self._snap_mini_box(int(cx), int(cy))
+                return True
+            self._on_toggle_minimize()
+            return True
+
+        def _on_toggle_minimize(self, *_args: Any) -> None:
+            if not self._minimized:
+                x, y = self.get_position()
+                w, h = self.get_size()
+                self._saved_geom = (x, y, w, h)
+                self._minimized = True
+                self._full_box.hide()
+                self._full_box.set_no_show_all(True)
+                self._mini_box.set_no_show_all(False)
+                self._mini_box.show_all()
+                self.set_size_request(44, 44)
+                self.resize(44, 44)
+                self._snap_mini_box(x + max(0, w - 44), y)
+            else:
+                self._minimized = False
+                self._mini_box.hide()
+                self._mini_box.set_no_show_all(True)
+                self._full_box.set_no_show_all(False)
+                self._full_box.show_all()
+                if self._saved_geom is not None:
+                    sx, sy, sw, sh = self._saved_geom
+                    tw, th = max(card_w, sw), max(card_h, sh)
+                    self.set_size_request(tw, th)
+                    self.resize(tw, th)
+                    self.move(sx, sy)
+                else:
+                    self.set_size_request(card_w, card_h)
+                    self.resize(card_w, card_h)
+
         def _on_key_press(self, _w: Any, ev: Any) -> bool:
             if ev.keyval == Gdk.KEY_Escape:
+                if self._minimized:
+                    self._on_toggle_minimize()
+                    return True
                 Gtk.main_quit()
                 return True
             return False
@@ -1664,6 +1865,10 @@ def main(argv: list[str] | None = None) -> int:
 
         def _on_destroy(self, *_args: Any) -> None:
             self._stop_move_anim()
+            try:
+                self._coaching_ctrl.shutdown()
+            except Exception:
+                pass
             if self._tick_id is not None:
                 GLib.source_remove(self._tick_id)
                 self._tick_id = None

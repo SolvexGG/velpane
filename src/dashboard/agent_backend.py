@@ -5,9 +5,11 @@ from __future__ import annotations
 import base64
 import json
 import os
+import shlex
 import shutil
 import socket
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -113,6 +115,7 @@ def get_configured_clis(config: dict[str, Any], *, only_enabled: bool = False) -
             "id": cid,
             "name": name or cid.title(),
             "command": cmd,
+            "desktop_app": str(item.get("desktop_app", "")).strip(),
             "needs_omniroute": bool(item.get("needs_omniroute", cid in ("pi", "hermes"))),
             "workdir": str(item.get("workdir", "")).strip(),
             "env": env_clean,
@@ -137,6 +140,178 @@ def resolve_cli_profile(config: dict[str, Any], cli_id: str | None) -> dict[str,
             return item
     return clis[0]
 
+
+
+DESKTOP_APP_CANDIDATES: dict[str, tuple[str, ...]] = {
+    "hermes": ("hermes-desktop", "hermes-app", "hermes-agent"),
+    "goose": ("goose-desktop", "goose-app", "Goose", "block-goose"),
+    "pi": ("pi-desktop", "pi-app"),
+    "opencode": ("opencode-desktop", "opencode-app", "OpenCode"),
+    "claude": ("claude-desktop", "claude"),
+    "cursor": ("cursor",),
+    "antigravity": ("antigravity",),
+}
+
+
+def _find_desktop_entry_id(candidate: str) -> str | None:
+    """Return a matching .desktop filename stem if installed in standard XDG dirs."""
+    stem = candidate[:-8] if candidate.endswith(".desktop") else candidate
+    if not stem or "/" in stem or "\\" in stem:
+        return None
+    search_dirs = (
+        Path.home() / ".local/share/applications",
+        Path("/usr/local/share/applications"),
+        Path("/usr/share/applications"),
+        Path("/var/lib/flatpak/exports/share/applications"),
+    )
+    for app_dir in search_dirs:
+        if (app_dir / f"{stem}.desktop").is_file():
+            return stem
+    return None
+
+
+def find_desktop_app_launcher(target: dict[str, Any]) -> list[str] | None:
+    """Resolve an executable argv list for launching an agent's desktop app, or None."""
+    cid = str(target.get("id") or "").strip().lower()
+    configured = str(target.get("desktop_app") or "").strip()
+    candidates: list[str] = []
+    if configured:
+        candidates.append(configured)
+    for built_in in DESKTOP_APP_CANDIDATES.get(cid, ()):
+        if built_in not in candidates:
+            candidates.append(built_in)
+
+    gtk_launch = shutil.which("gtk-launch")
+    for cand in candidates:
+        tokens = shlex.split(cand) if " " in cand else [cand]
+        if not tokens:
+            continue
+        exe = tokens[0]
+        if exe.endswith(".desktop"):
+            if gtk_launch and _find_desktop_entry_id(exe):
+                return [gtk_launch, exe]
+            continue
+        if Path(exe).is_file() and os.access(exe, os.X_OK):
+            return tokens
+        resolved = shutil.which(exe)
+        if resolved:
+            return [resolved, *tokens[1:]]
+        if len(tokens) == 1 and gtk_launch:
+            desk_id = _find_desktop_entry_id(exe)
+            if desk_id:
+                return [gtk_launch, desk_id]
+    return None
+
+
+def list_local_agent_targets(config: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return enabled Agent Service harnesses plus core local MCP presets (Hermes, Goose, Pi, OpenCode)."""
+    configured = get_configured_clis(config, only_enabled=True)
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in configured:
+        cid = str(item.get("id") or "").strip().lower()
+        if not cid or cid in seen:
+            continue
+        seen.add(cid)
+        entry = dict(item)
+        entry["configured"] = True
+        entry["has_desktop_app"] = find_desktop_app_launcher(entry) is not None
+        out.append(entry)
+
+    core_presets = [p for p in (*DEFAULT_AGENT_CLIS, *PRESET_AGENT_CLIS) if p["id"] in ("hermes", "goose", "pi", "opencode")]
+    for preset in core_presets:
+        cid = preset["id"].lower()
+        if cid in seen:
+            continue
+        seen.add(cid)
+        entry = dict(preset, env=dict(preset.get("env") or {}), desktop_app="", configured=False)
+        entry["has_desktop_app"] = find_desktop_app_launcher(entry) is not None
+        out.append(entry)
+    return out
+
+
+def launch_local_agent_target(
+    target: dict[str, Any],
+    *,
+    launch_mode: str = "terminal",
+    mcp_endpoint: str = "",
+    auth_token: str = "",
+) -> dict[str, Any]:
+    """Launch a local CLI harness or its desktop app with optional Coaching MCP env vars."""
+    name = str(target.get("name") or target.get("id") or "Agent").strip()
+    cid = str(target.get("id") or "").strip().lower()
+    mode = str(launch_mode or "terminal").strip().lower()
+
+    child_env = os.environ.copy()
+    if isinstance(target.get("env"), dict):
+        for k, v in target["env"].items():
+            if str(k).strip():
+                child_env[str(k).strip()] = str(v)
+    if mcp_endpoint:
+        child_env["VELPANE_MCP_URL"] = mcp_endpoint
+    if auth_token:
+        child_env["VELPANE_MCP_TOKEN"] = auth_token
+
+    workdir = str(target.get("workdir") or "").strip()
+    cwd = workdir if (workdir and Path(workdir).is_dir()) else None
+
+    if mode == "desktop":
+        launcher = find_desktop_app_launcher(target)
+        if not launcher:
+            return {
+                "ok": False,
+                "error": f"No desktop app found for {name}. Set 'desktop_app' in Agent config or launch in Terminal.",
+            }
+        try:
+            subprocess.Popen(
+                launcher,
+                env=child_env,
+                cwd=cwd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            return {"ok": True, "mode": "desktop", "argv": launcher, "name": name}
+        except OSError as exc:
+            return {"ok": False, "error": f"Failed to launch {name} desktop app: {exc}"}
+
+    # Terminal / CLI harness mode
+    if target.get("configured") and cid:
+        argv = [sys.executable, "-m", "dashboard.agent_widget", "--cli", cid]
+        try:
+            subprocess.Popen(
+                argv,
+                env=child_env,
+                cwd=cwd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            return {"ok": True, "mode": "terminal", "argv": argv, "name": name}
+        except OSError as exc:
+            return {"ok": False, "error": f"Failed to launch {name} widget: {exc}"}
+
+    cmd_str = str(target.get("command") or "").strip()
+    term = shutil.which("xfce4-terminal") or shutil.which("x-terminal-emulator")
+    if not term:
+        return {"ok": False, "error": "No terminal emulator found (xfce4-terminal / x-terminal-emulator)."}
+    shell_cmd = f"{cmd_str}; exec bash"
+    if Path(term).name == "xfce4-terminal":
+        argv = [term, f"--title=Velpane · {name}", "-e", f"bash -lc {shlex.quote(shell_cmd)}"]
+    else:
+        argv = [term, "-e", "bash", "-lc", shell_cmd]
+    try:
+        subprocess.Popen(
+            argv,
+            env=child_env,
+            cwd=cwd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        return {"ok": True, "mode": "terminal", "argv": argv, "name": name}
+    except OSError as exc:
+        return {"ok": False, "error": f"Failed to open terminal for {name}: {exc}"}
 
 
 def chats_file(paths: AppPaths) -> Path:

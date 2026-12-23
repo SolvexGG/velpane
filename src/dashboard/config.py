@@ -149,6 +149,23 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "magnetic_snap": True,
         "pos_rx": 0.5,
         "pos_ry": 0.5,
+        "coaching": {
+            "enabled": False,
+            "mcp_port": 17421,
+            "mcp_auth_token": "",
+            "tunnel_provider": "ngrok",
+            "tunnel_custom_cmd": "",
+            "tunnel_public_url": "",
+            "pyq_folder_permission": "ask",
+            "pyq_folder_path": "",
+            "markdown_output_dir": "",
+            "capture_send_mode": "auto",
+            "max_daily_review_blocks": 3,
+            "weekly_test_day": "sun",
+            "weekly_level_up_pct": 80,
+            "weekly_remediate_pct": 65,
+            "preferred_channels": [],
+        },
     },
     "customization": {
         "performance_profile": "low_spec",  # low_spec | balanced | high_end

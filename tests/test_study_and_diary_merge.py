@@ -295,7 +295,7 @@ class TestStudyAndDiaryMerge(unittest.TestCase):
             self.assertEqual(slot_key, "wed:14:00-20:00")
 
             # 1. Urgent exit adds topic to backlog & ends focus early
-            urgent_exit_to_backlog(paths, cfg, "Electrostatics", slot_key)
+            urgent_exit_to_backlog(paths, cfg, "Electrostatics", slot_key, today_str=today_str)
             st = load_study_state(paths, today_str=today_str)
             active, reason, _ = is_study_focus_active(cfg["study"], now=now_return, study_state=st)
             self.assertFalse(active)
@@ -342,7 +342,7 @@ class TestStudyAndDiaryMerge(unittest.TestCase):
             # 1. Urgent exit, then resume, then extend 9:00 PM -> 11:00 PM
             slot_key = get_current_focus_slot_key(cfg["study"], now=now_mid)
             self.assertEqual(slot_key, "wed:14:00-21:00")
-            urgent_exit_to_backlog(paths, cfg, "Optics", slot_key)
+            urgent_exit_to_backlog(paths, cfg, "Optics", slot_key, today_str=today_str)
             ok_res, _ = resume_early_finished_slot(paths, slot_key, today_str=today_str)
             self.assertTrue(ok_res)
 

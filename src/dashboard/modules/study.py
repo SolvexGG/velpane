@@ -734,13 +734,15 @@ def urgent_exit_to_backlog(
     config: dict[str, Any],
     topic: str,
     slot_key: str | None,
+    *,
+    today_str: str | None = None,
 ) -> str:
     """Add topic to Agenda Backlog and immediately close the current Study session."""
     cleaned = " ".join(str(topic or "").strip().split()) or "Unfinished study session"
     carry = bool(config.get("agenda", {}).get("carry_over_unfinished", True))
     task_title = f"[Study] {cleaned}"
     add_task(paths, task_title, carry_over_unfinished=carry, bucket="backlog")
-    mark_slot_early_finished(paths, slot_key, config=config)
+    mark_slot_early_finished(paths, slot_key, config=config, today_str=today_str)
     return task_title
 
 

@@ -62,6 +62,7 @@ desktop-dashboard/
 ├── .github/            # GitHub Actions CI, issue forms, and PR template
 ├── docs/               # Architecture, plugin guide, and FX Studio docs
 ├── packaging/          # Linux desktop entries, autostart, and systemd user units
+├── plugins/            # Optional standalone plugins (e.g. Study Mode intermission videos)
 ├── scripts/            # Userscripts and repo audit runner (scripts/audit.py)
 ├── src/dashboard/      # Core Python package, modules, and native C helper
 ├── tests/              # Automated unittest suite
@@ -69,6 +70,10 @@ desktop-dashboard/
 ├── Makefile            # Developer shortcuts (make test, make audit, make dry-run)
 └── pyproject.toml      # PEP 621 package metadata & tooling configuration
 ```
+
+## Optional Plugins
+
+- **[Study Mode Intermission Video Plugin](plugins/intermission/README.md)** — plays fullscreen, borderless break-start and break-end `.mp4` clips (bring your own media in `~/.config/desktop-dashboard/intermission/`) with `mpv`/`vlc`/`ffplay` and a toggleable `systemd --user` service.
 
 ## Documentation & Contributing
 

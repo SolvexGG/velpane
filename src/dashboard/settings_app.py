@@ -41,6 +41,7 @@ from .themes import (
     save_user_preset,
 )
 from .modules.news import DEFAULT_FEEDS
+from .modules.profile_io import export_profile_file, import_profile_file
 from .plugins import discover_plugins
 from .power import is_widget_running, set_widget_enabled
 from .runner import run_update
@@ -606,6 +607,41 @@ def main() -> int:
             self._row(geo_grid, 3, "Font Scale", f_row)
 
             outer.pack_start(geo_card, False, False, 0)
+
+            # Card 3: Full Setup Profile (privacy-scrubbed Export / Import)
+            prof_card, _ = self._make_card("Full Setup Profile (Shareable Backup)")
+            prof_desc = Gtk.Label(
+                label=(
+                    "Export or import your full look & layout (theme, geometry, layout & snap, "
+                    "effects, Motion/FX Studio, sounds, enabled modules, and public RSS feeds). "
+                    "Private data — API keys, MCP/OAuth tokens, tunnel URLs, vault/PYQ/media paths, "
+                    "location, and window coordinates — is automatically stripped."
+                )
+            )
+            prof_desc.set_line_wrap(True)
+            prof_desc.set_xalign(0.0)
+            prof_desc.get_style_context().add_class("page-header-sub")
+            prof_card.pack_start(prof_desc, False, False, 0)
+
+            prof_act = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            exp_prof_btn = Gtk.Button(label="Export Profile…")
+            exp_prof_btn.set_tooltip_text("Save a privacy-scrubbed Velpane setup profile (.json)")
+            exp_prof_btn.connect("clicked", self._on_export_full_profile)
+            imp_prof_btn = Gtk.Button(label="Import Profile…")
+            imp_prof_btn.get_style_context().add_class("btn-primary")
+            imp_prof_btn.set_tooltip_text("Apply a shared Velpane profile without touching secrets or personal paths")
+            imp_prof_btn.connect("clicked", self._on_import_full_profile)
+            prof_act.pack_start(exp_prof_btn, False, False, 0)
+            prof_act.pack_start(imp_prof_btn, False, False, 0)
+            prof_card.pack_start(prof_act, False, False, 4)
+
+            self._profile_status_lbl = Gtk.Label(label="")
+            self._profile_status_lbl.set_line_wrap(True)
+            self._profile_status_lbl.set_xalign(0.0)
+            self._profile_status_lbl.get_style_context().add_class("page-header-sub")
+            prof_card.pack_start(self._profile_status_lbl, False, False, 0)
+
+            outer.pack_start(prof_card, False, False, 0)
             return outer
 
         def _refresh_preset_combo(self, selected_name: str | None = None) -> None:
@@ -765,6 +801,74 @@ def main() -> int:
         def _on_theme_slider(self, scale: Gtk.Scale, key: str, cast_fn: Any) -> None:
             self.config["theme"][key] = cast_fn(scale.get_value())
             self._commit(debounce_ms=75)
+
+        def _on_export_full_profile(self, *_args: Any) -> None:
+            dlg = Gtk.FileChooserDialog(
+                title="Export Velpane Profile",
+                parent=self,
+                action=Gtk.FileChooserAction.SAVE,
+            )
+            dlg.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_SAVE, Gtk.ResponseType.OK)
+            dlg.set_do_overwrite_confirmation(True)
+            cur_name = str(self.config.get("theme", {}).get("preset", "velpane-profile"))
+            slug = cur_name.lower().replace(" ", "-") or "velpane-profile"
+            dlg.set_current_name(f"velpane-profile-{slug}.json")
+            if dlg.run() == Gtk.ResponseType.OK:
+                dest = dlg.get_filename()
+                if dest:
+                    try:
+                        out_path, sections = export_profile_file(Path(dest), self.config, name=cur_name)
+                        self._profile_status_lbl.set_text(
+                            f"Exported privacy-scrubbed profile to {out_path.name} ({len(sections)} sections)."
+                        )
+                    except Exception as exc:
+                        self._profile_status_lbl.set_text(f"Export failed: {exc}")
+            dlg.destroy()
+
+        def _on_import_full_profile(self, *_args: Any) -> None:
+            dlg = Gtk.FileChooserDialog(
+                title="Import Velpane Profile",
+                parent=self,
+                action=Gtk.FileChooserAction.OPEN,
+            )
+            dlg.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_OPEN, Gtk.ResponseType.OK)
+            flt = Gtk.FileFilter()
+            flt.set_name("Velpane Profiles (*.json)")
+            flt.add_pattern("*.json")
+            dlg.add_filter(flt)
+            if dlg.run() == Gtk.ResponseType.OK:
+                src = dlg.get_filename()
+                if src:
+                    try:
+                        merged, profile_name, sections = import_profile_file(Path(src), self.config)
+                        self.config = merged
+                        theme = self.config.get("theme", {})
+                        self._loading = True
+                        for key, btn in self.color_buttons.items():
+                            if key in theme:
+                                val = str(theme[key])
+                                btn.set_rgba(rgba_from_hex(val))
+                                if key in self.color_hex_labels:
+                                    self.color_hex_labels[key].set_text(val.upper())
+                        if "opacity" in theme:
+                            self.opacity_slider.set_value(float(theme["opacity"]))
+                        if "corner_radius" in theme:
+                            self.radius_slider.set_value(float(theme["corner_radius"]))
+                        if "border_width" in theme:
+                            self.border_slider.set_value(float(theme["border_width"]))
+                        if "font_scale" in theme:
+                            self.font_slider.set_value(float(theme["font_scale"]))
+                        self._loading = False
+                        self._refresh_preset_combo(selected_name=str(theme.get("preset", "Custom")))
+                        _apply_settings_theme_css(theme)
+                        self._commit()
+                        self._profile_status_lbl.set_text(
+                            f"Imported '{profile_name}' ({len(sections)} sections applied; "
+                            f"secrets & personal paths preserved). Reopen Settings to sync other tabs."
+                        )
+                    except Exception as exc:
+                        self._profile_status_lbl.set_text(f"Import failed: {exc}")
+            dlg.destroy()
 
         def _build_layout_tab(self) -> Gtk.Widget:
             grid = Gtk.Grid(column_spacing=14, row_spacing=10)

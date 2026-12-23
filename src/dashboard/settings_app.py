@@ -40,6 +40,13 @@ from .themes import (
     rgba_css,
     save_user_preset,
 )
+from .modules.desktop_shortcuts import (
+    RECOMMENDED_XFCE_SHORTCUTS,
+    apply_xfce_shortcuts,
+    is_xfconf_available,
+    read_xfce_shortcuts,
+    xfconf_property_path,
+)
 from .modules.news import DEFAULT_FEEDS
 from .modules.profile_io import export_profile_file, import_profile_file
 from .plugins import discover_plugins
@@ -871,9 +878,35 @@ def main() -> int:
             dlg.destroy()
 
         def _build_layout_tab(self) -> Gtk.Widget:
-            grid = Gtk.Grid(column_spacing=14, row_spacing=10)
-            grid.set_border_width(12)
+            outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+            outer.set_border_width(8)
             layout = self.config["layout"]
+
+            # Card 1: Monitor, Anchor & Snap
+            pos_card, grid = self._make_card("Position, Monitor & Snap")
+
+            # Multi-monitor picker
+            self._monitor_combo = Gtk.ComboBoxText()
+            self._monitor_combo.append("auto", "Primary Monitor (Auto)")
+            display = Gdk.Display.get_default()
+            n_mon = int(display.get_n_monitors()) if display is not None else 0
+            primary_mon = display.get_primary_monitor() if display is not None else None
+            for idx in range(n_mon):
+                mon = display.get_monitor(idx)
+                if mon is None:
+                    continue
+                geom = mon.get_geometry()
+                is_prim = " (Primary)" if (primary_mon is not None and mon == primary_mon) else ""
+                model = (mon.get_model() or "").strip()
+                suffix = f" · {model}" if model else ""
+                self._monitor_combo.append(str(idx), f"Monitor {idx + 1} — {geom.width}×{geom.height}{suffix}{is_prim}")
+            cur_mon = layout.get("monitor_index")
+            if isinstance(cur_mon, int) and not isinstance(cur_mon, bool) and 0 <= cur_mon < n_mon:
+                self._monitor_combo.set_active_id(str(cur_mon))
+            else:
+                self._monitor_combo.set_active_id("auto")
+            self._monitor_combo.connect("changed", self._on_monitor_changed)
+            self._row(grid, 0, "Target Monitor", self._monitor_combo)
 
             anchor_combo = Gtk.ComboBoxText()
             anchors = ["top_right", "top_left", "bottom_right", "bottom_left"]
@@ -882,44 +915,123 @@ def main() -> int:
             cur = str(layout.get("anchor", "top_right"))
             anchor_combo.set_active(anchors.index(cur) if cur in anchors else 0)
             anchor_combo.connect("changed", self._on_anchor_changed)
-            self._row(grid, 0, "Desktop Corner Anchor", anchor_combo)
+            self._row(grid, 1, "Desktop Corner Anchor", anchor_combo)
 
             w_slider = self._make_slider(270, 520, 5, float(layout.get("width", 340)), digits=0)
             w_slider.connect("value-changed", self._on_layout_slider, "width")
-            self._row(grid, 1, "Widget Width (px)", w_slider)
+            self._row(grid, 2, "Widget Width (px)", w_slider)
 
             p_slider = self._make_slider(8, 26, 1, float(layout.get("padding", 16)), digits=0)
             p_slider.connect("value-changed", self._on_layout_slider, "padding")
-            self._row(grid, 2, "Inner Padding (px)", p_slider)
+            self._row(grid, 3, "Inner Padding (px)", p_slider)
 
             mx_slider = self._make_slider(0, 64, 2, float(layout.get("margin_x", 16)), digits=0)
             mx_slider.connect("value-changed", self._on_layout_slider, "margin_x")
-            self._row(grid, 3, "Horizontal Edge Margin (px)", mx_slider)
+            self._row(grid, 4, "Horizontal Edge Margin (px)", mx_slider)
 
             my_slider = self._make_slider(0, 64, 2, float(layout.get("margin_y", 16)), digits=0)
             my_slider.connect("value-changed", self._on_layout_slider, "margin_y")
-            self._row(grid, 4, "Vertical Edge Margin (px)", my_slider)
+            self._row(grid, 5, "Vertical Edge Margin (px)", my_slider)
 
             snap_sw = Gtk.Switch()
             snap_sw.set_active(bool(layout.get("snap_to_edges", True)))
             snap_sw.set_halign(Gtk.Align.START)
             snap_sw.connect("notify::active", self._on_layout_switch, "snap_to_edges")
-            self._row(grid, 5, "Magnetic Desktop Border Snapping", snap_sw)
+            self._row(grid, 6, "Magnetic Desktop Border Snapping", snap_sw)
 
             drag_sw = Gtk.Switch()
             drag_sw.set_active(bool(layout.get("unlocked_drag", False)))
             drag_sw.set_halign(Gtk.Align.START)
             drag_sw.connect("notify::active", self._on_layout_switch, "unlocked_drag")
-            self._row(grid, 6, "Unlock Drag & Corner Resize Handle", drag_sw)
+            self._row(grid, 7, "Unlock Drag & Corner Resize Handle", drag_sw)
 
             reset_btn = Gtk.Button(label="Reset to Anchor Position")
             reset_btn.connect("clicked", self._on_reset_pos)
-            self._row(grid, 7, "Position", reset_btn)
+            self._row(grid, 8, "Position", reset_btn)
 
             hint = Gtk.Label(label="Tip: You can also hold Alt + Drag on the widget anytime to reposition it.")
             hint.set_xalign(0.0)
-            grid.attach(hint, 0, 8, 2, 1)
-            return grid
+            hint.get_style_context().add_class("page-header-sub")
+            pos_card.pack_start(hint, False, False, 2)
+            outer.pack_start(pos_card, False, False, 0)
+
+            # Card 2: Global Xfce Keyboard Shortcuts Helper
+            sc_card, sc_grid = self._make_card("Global Xfce Keyboard Shortcuts")
+            sc_desc = Gtk.Label(
+                label=(
+                    "Bind Velpane's on-demand overlays (Study, Diary, CLI Agent, Settings) to "
+                    "global Xfce hotkeys via xfconf-query so they launch instantly with 0 MB idle RAM."
+                )
+            )
+            sc_desc.set_line_wrap(True)
+            sc_desc.set_xalign(0.0)
+            sc_desc.get_style_context().add_class("page-header-sub")
+            sc_card.pack_start(sc_desc, False, False, 0)
+
+            self._xfce_shortcut_badges: dict[str, Gtk.Label] = {}
+            for row_idx, spec in enumerate(RECOMMENDED_XFCE_SHORTCUTS):
+                badge = Gtk.Label(label="Checking…")
+                badge.set_xalign(1.0)
+                badge.get_style_context().add_class("hex-badge")
+                self._xfce_shortcut_badges[spec.xfce_accel] = badge
+                self._row(sc_grid, row_idx, f"{spec.label} ({spec.display_keys})", badge)
+
+            sc_act = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            apply_sc_btn = Gtk.Button(label="Apply Xfce Shortcuts")
+            apply_sc_btn.get_style_context().add_class("btn-primary")
+            apply_sc_btn.set_sensitive(is_xfconf_available())
+            apply_sc_btn.set_tooltip_text("Register all 4 Velpane global shortcuts in Xfce Keyboard Settings")
+            apply_sc_btn.connect("clicked", self._on_apply_xfce_shortcuts)
+            sc_act.pack_start(apply_sc_btn, False, False, 0)
+            sc_card.pack_start(sc_act, False, False, 4)
+
+            self._xfce_shortcut_status = Gtk.Label(
+                label="" if is_xfconf_available() else "xfconf-query not detected (Xfce desktop required)."
+            )
+            self._xfce_shortcut_status.set_line_wrap(True)
+            self._xfce_shortcut_status.set_xalign(0.0)
+            self._xfce_shortcut_status.get_style_context().add_class("page-header-sub")
+            sc_card.pack_start(self._xfce_shortcut_status, False, False, 0)
+
+            self._refresh_xfce_shortcut_badges()
+            outer.pack_start(sc_card, False, False, 0)
+            return outer
+
+        def _on_monitor_changed(self, combo: Gtk.ComboBoxText) -> None:
+            active_id = combo.get_active_id()
+            if active_id == "auto" or active_id is None:
+                self.config["layout"]["monitor_index"] = None
+            else:
+                try:
+                    self.config["layout"]["monitor_index"] = int(active_id)
+                except ValueError:
+                    self.config["layout"]["monitor_index"] = None
+            self.config["layout"]["custom_x"] = None
+            self.config["layout"]["custom_y"] = None
+            self._commit()
+
+        def _refresh_xfce_shortcut_badges(self) -> None:
+            if not is_xfconf_available():
+                for badge in self._xfce_shortcut_badges.values():
+                    badge.set_text("Xfce only")
+                return
+            current = read_xfce_shortcuts()
+            for spec in RECOMMENDED_XFCE_SHORTCUTS:
+                badge = self._xfce_shortcut_badges.get(spec.xfce_accel)
+                if badge is None:
+                    continue
+                bound = current.get(xfconf_property_path(spec.xfce_accel), "")
+                if spec.command_name in bound:
+                    badge.set_text("Bound ✓")
+                elif bound:
+                    badge.set_text("Custom")
+                else:
+                    badge.set_text("Not set")
+
+        def _on_apply_xfce_shortcuts(self, *_args: Any) -> None:
+            _ok, msg, _count = apply_xfce_shortcuts()
+            self._xfce_shortcut_status.set_text(msg)
+            self._refresh_xfce_shortcut_badges()
 
         def _on_anchor_changed(self, combo: Gtk.ComboBoxText) -> None:
             val = combo.get_active_text()

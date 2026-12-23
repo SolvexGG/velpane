@@ -1196,14 +1196,25 @@ def main() -> int:
             self._sync_fx_state()
 
         def _get_workarea(self) -> tuple[int, int, int, int]:
+            from .modules.desktop_shortcuts import select_monitor_workarea
+
             display = Gdk.Display.get_default()
             if display is None:
                 return (0, 0, 1366, 768)
-            monitor = display.get_primary_monitor() or display.get_monitor(0)
-            if monitor is None:
-                return (0, 0, 1366, 768)
-            g = monitor.get_workarea()
-            return (g.x, g.y, g.width, g.height)
+            n_mon = max(0, int(display.get_n_monitors()))
+            primary_mon = display.get_primary_monitor()
+            monitors: list[tuple[int, int, int, int]] = []
+            primary_idx = 0
+            for idx in range(n_mon):
+                m = display.get_monitor(idx)
+                if m is None:
+                    continue
+                if primary_mon is not None and m == primary_mon:
+                    primary_idx = len(monitors)
+                g = m.get_workarea()
+                monitors.append((g.x, g.y, g.width, g.height))
+            req_idx = self.config.get("layout", {}).get("monitor_index")
+            return select_monitor_workarea(monitors, req_idx, primary_index=primary_idx)
 
         def _reposition(self) -> None:
             layout = self.config.get("layout", {})

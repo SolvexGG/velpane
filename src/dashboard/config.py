@@ -62,6 +62,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "width": 340,
         "padding": 16,
         "anchor": "top_right",
+        "monitor_index": None,
         "margin_x": 16,
         "margin_y": 16,
         "custom_x": None,

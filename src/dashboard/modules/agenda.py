@@ -1,4 +1,4 @@
-"""Offline Daily Agenda & To-Do List module with Today, Tomorrow, and Backlog buckets."""
+"""Offline Daily Agenda & To-Do List module with Today, Tomorrow, Backlog, and Long-Term Projects."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import Any
 
 from ..config import AppPaths, read_json_safe, write_json_atomic
 
-VALID_BUCKETS: tuple[str, ...] = ("today", "tomorrow", "backlog")
+VALID_BUCKETS: tuple[str, ...] = ("today", "tomorrow", "backlog", "projects")
 
 
 @dataclass
@@ -102,6 +102,10 @@ def load_agenda(
     if stored_day != current_day:
         rolled: list[TaskItem] = []
         for t in tasks:
+            if t.bucket == "projects":
+                # Long-term projects are completely independent of daily rollover and never enter backlog
+                rolled.append(t)
+                continue
             if t.completed:
                 continue
             if t.bucket == "tomorrow":
@@ -222,6 +226,7 @@ def build_agenda_snapshot(paths: AppPaths, config: dict[str, Any]) -> dict[str, 
     today_raw = [t for t in tasks if t.bucket == "today"]
     tomorrow_raw = [t for t in tasks if t.bucket == "tomorrow"]
     backlog_raw = [t for t in tasks if t.bucket == "backlog"]
+    projects_raw = [t for t in tasks if t.bucket == "projects"]
 
     today_ordered = [t for t in today_raw if not t.completed] + [t for t in today_raw if t.completed]
     tomorrow_ordered = [t for t in tomorrow_raw if not t.completed] + [t for t in tomorrow_raw if t.completed]
@@ -232,6 +237,7 @@ def build_agenda_snapshot(paths: AppPaths, config: dict[str, Any]) -> dict[str, 
         [t for t in backlog_raw if t.completed],
         key=lambda t: (t.created_date or day_str, t.task_id),
     )
+    projects_ordered = [t for t in projects_raw if not t.completed] + [t for t in projects_raw if t.completed]
 
     today_dicts = [t.to_dict() for t in today_ordered]
     tomorrow_dicts = [t.to_dict() for t in tomorrow_ordered]
@@ -240,6 +246,7 @@ def build_agenda_snapshot(paths: AppPaths, config: dict[str, Any]) -> dict[str, 
         d = t.to_dict()
         d["age_label"] = _age_label(t.created_date, day_str)
         backlog_dicts.append(d)
+    projects_dicts = [t.to_dict() for t in projects_ordered]
 
     return {
         "date": day_str,
@@ -248,8 +255,11 @@ def build_agenda_snapshot(paths: AppPaths, config: dict[str, Any]) -> dict[str, 
         "tomorrow_count": len(tomorrow_raw),
         "backlog_pending_count": sum(1 for t in backlog_raw if not t.completed),
         "backlog_total_count": len(backlog_raw),
+        "projects_pending_count": sum(1 for t in projects_raw if not t.completed),
+        "projects_total_count": len(projects_raw),
         "today_tasks": today_dicts,
         "tomorrow_tasks": tomorrow_dicts,
         "backlog_tasks": backlog_dicts,
-        "tasks": today_dicts + tomorrow_dicts + backlog_dicts,
+        "projects_tasks": projects_dicts,
+        "tasks": today_dicts + tomorrow_dicts + backlog_dicts + projects_dicts,
     }

@@ -1237,6 +1237,44 @@ def main() -> int:
 
             box.pack_start(grid, False, False, 0)
 
+            # Optional AI Roast & Challenge Agent + Tactical Rank System
+            roast_card, r_grid = self._make_card("Optional: AI Roast Agent & Tactical Rank")
+            roast_cfg = self.config.setdefault("roast_agent", {"enabled": False, "intensity": "savage", "challenge_hours": 24})
+            rank_cfg = self.config.setdefault("rank", {"enabled": False, "show_corner_badge": True})
+
+            roast_sw = Gtk.Switch()
+            roast_sw.set_active(bool(roast_cfg.get("enabled", False)))
+            roast_sw.set_halign(Gtk.Align.START)
+            roast_sw.connect("notify::active", self._on_roast_switch, "enabled")
+            self._row(r_grid, 0, "Enable AI Roast & 1-Day Challenge Window", roast_sw)
+
+            int_combo = Gtk.ComboBoxText()
+            for iid, ilbl in [("playful", "Playful"), ("savage", "Savage"), ("brutal", "Brutal")]:
+                int_combo.append(iid, ilbl)
+            cur_i = str(roast_cfg.get("intensity", "savage"))
+            int_combo.set_active_id(cur_i if cur_i in ("playful", "savage", "brutal") else "savage")
+            int_combo.connect("changed", self._on_roast_intensity)
+            self._row(r_grid, 1, "Roast Intensity (uses Velpane AI API key)", int_combo)
+
+            rank_sw = Gtk.Switch()
+            rank_sw.set_active(bool(rank_cfg.get("enabled", False)))
+            rank_sw.set_halign(Gtk.Align.START)
+            rank_sw.connect("notify::active", self._on_rank_switch, "enabled")
+            self._row(r_grid, 2, "Enable Tactical Task Rank & Daily Streaks", rank_sw)
+
+            badge_sw = Gtk.Switch()
+            badge_sw.set_active(bool(rank_cfg.get("show_corner_badge", True)))
+            badge_sw.set_halign(Gtk.Align.START)
+            badge_sw.connect("notify::active", self._on_rank_switch, "show_corner_badge")
+            self._row(r_grid, 3, "Show Top-Right Screen Rank Badge", badge_sw)
+
+            open_roast_btn = Gtk.Button(label="Open AI Roast & Challenge Window")
+            open_roast_btn.get_style_context().add_class("btn-primary")
+            open_roast_btn.connect("clicked", self._on_launch_roast_window)
+            self._row(r_grid, 4, "Quick Launch", open_roast_btn)
+
+            box.pack_start(roast_card, False, False, 4)
+
             # Location settings
             loc_grid = Gtk.Grid(column_spacing=10, row_spacing=6)
             loc = self.config.get("location", {})
@@ -1308,6 +1346,28 @@ def main() -> int:
                 enabled.remove(mod_id)
             self.config["enabled_modules"] = enabled
             self._commit(rerun_snapshot=True)
+
+        def _on_roast_switch(self, sw: Gtk.Switch, _pspec: Any, key: str) -> None:
+            self.config.setdefault("roast_agent", {})[key] = sw.get_active()
+            self._commit()
+
+        def _on_roast_intensity(self, combo: Gtk.ComboBoxText) -> None:
+            val = combo.get_active_id()
+            if val:
+                self.config.setdefault("roast_agent", {})["intensity"] = val
+                self._commit()
+
+        def _on_rank_switch(self, sw: Gtk.Switch, _pspec: Any, key: str) -> None:
+            self.config.setdefault("rank", {})[key] = sw.get_active()
+            self._commit()
+
+        def _on_launch_roast_window(self, *_args: Any) -> None:
+            bin_p = Path.home() / ".local" / "bin" / "dashboard-roast"
+            cmd = [str(bin_p)] if bin_p.exists() else [sys.executable, "-m", "dashboard.roast_overlay"]
+            try:
+                subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            except OSError:
+                pass
 
 
         def _on_aa_cycle_toggle(self, sw: Gtk.Switch, _pspec: Any) -> None:

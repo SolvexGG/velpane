@@ -118,6 +118,7 @@ PYEOF
         ["dashboard-agent"]="python3 -OO -m dashboard.agent_widget"
         ["dashboard-diary"]="python3 -OO -m dashboard.diary_overlay"
         ["dashboard-study"]="python3 -OO -m dashboard.study_overlay"
+        ["dashboard-roast"]="python3 -OO -m dashboard.roast_overlay"
         ["dashboard-doctor"]="python3 -m dashboard.doctor"
         ["dashboard-toggle"]="python3 -m dashboard.power"
         ["dashboard-updater"]="python3 -m dashboard.updater_cli"

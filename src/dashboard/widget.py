@@ -995,6 +995,8 @@ def main() -> int:
             self._today_expanded: bool = True
             self._tomorrow_expanded: bool = True
             self._backlog_expanded: bool = True
+            self._projects_expanded: bool = True
+            self._rank_badge_win: Any = None
             self._agenda_last_day: str = date.today().isoformat()
             self._show_hw_entry: bool = False
             self._hw_replace_id: int | None = None
@@ -1431,6 +1433,7 @@ def main() -> int:
             if not new_cfg.get("widget_enabled", True):
                 Gtk.main_quit()
                 return False
+            self._sync_rank_badge()
 
             prev_collapsed = self._collapsed
             self._collapsed = bool(new_cfg.get("layout", {}).get("collapsed", False))
@@ -2667,7 +2670,14 @@ def main() -> int:
                     add_btn.set_tooltip_text("Add task")
                     add_btn.get_style_context().add_class("icon-btn")
                     add_btn.connect("clicked", self._on_toggle_add_entry)
-                    hdr_actions = [add_btn] + (actions_here or [])
+                    hdr_actions = [add_btn]
+                    if bool(self.config.get("roast_agent", {}).get("enabled", False)):
+                        roast_btn = Gtk.Button(label="🔥")
+                        roast_btn.set_tooltip_text("Open AI Roast & 1-Day Challenge Agent")
+                        roast_btn.get_style_context().add_class("icon-btn")
+                        roast_btn.connect("clicked", lambda *_: _spawn_bin("dashboard-roast"))
+                        hdr_actions.append(roast_btn)
+                    hdr_actions = hdr_actions + (actions_here or [])
                     bp_count = int(ag.get("backlog_pending_count", 0))
                     ag_meta = f"{ag.get('done_count', 0)}/{ag.get('total_count', 0)}"
                     if bp_count > 0:
@@ -2681,7 +2691,12 @@ def main() -> int:
                     ag_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
                     if self._show_add_entry:
                         add_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-                        bucket_labels = {"today": "Today", "tomorrow": "Tomorrow", "backlog": "Backlog"}
+                        bucket_labels = {
+                            "today": "Today",
+                            "tomorrow": "Tomorrow",
+                            "backlog": "Backlog",
+                            "projects": "Projects",
+                        }
                         bucket_btn = Gtk.Button(label=bucket_labels.get(self._add_task_bucket, "Today"))
                         bucket_btn.set_tooltip_text("Switch target list")
                         bucket_btn.get_style_context().add_class("agenda-bucket-pill")
@@ -2703,11 +2718,13 @@ def main() -> int:
                     today_tasks = ag.get("today_tasks")
                     tomorrow_tasks = ag.get("tomorrow_tasks")
                     backlog_tasks = ag.get("backlog_tasks")
-                    if today_tasks is None or tomorrow_tasks is None or backlog_tasks is None:
+                    projects_tasks = ag.get("projects_tasks")
+                    if today_tasks is None or tomorrow_tasks is None or backlog_tasks is None or projects_tasks is None:
                         all_t = ag.get("tasks", [])
                         today_tasks = [t for t in all_t if t.get("bucket", "backlog" if t.get("is_backlog") else "today") == "today"]
                         tomorrow_tasks = [t for t in all_t if t.get("bucket") == "tomorrow"]
                         backlog_tasks = [t for t in all_t if t.get("bucket", "backlog" if t.get("is_backlog") else "today") == "backlog"]
+                        projects_tasks = [t for t in all_t if t.get("bucket") == "projects"]
 
                     def _render_task_row(task: dict[str, Any], show_age: bool = False) -> Gtk.Box:
                         tid = int(task.get("id", 0))
@@ -2841,6 +2858,16 @@ def main() -> int:
                         "Backlog tasks (unfinished tasks from previous days or added manually)",
                         extra_cls=None,
                         show_age=True,
+                    )
+                    _add_agenda_sub(
+                        "projects",
+                        "LONG-TERM PROJECTS",
+                        projects_tasks,
+                        self._projects_expanded,
+                        "No long-term projects — click + to add",
+                        "Long-term projects & multi-week goals (never roll over into Backlog)",
+                        extra_cls="agenda-sub-tomorrow",
+                        show_age=False,
                     )
 
                     ag_body.pack_start(ag_sc, False, False, 1)
@@ -3526,6 +3553,8 @@ def main() -> int:
             m_diary.connect("activate", lambda *_: _spawn_bin("dashboard-diary"))
             m_study = Gtk.MenuItem(label="Study Timer & Focus…")
             m_study.connect("activate", lambda *_: _spawn_bin("dashboard-study"))
+            m_roast = Gtk.MenuItem(label="AI Roast & 1-Day Challenge…")
+            m_roast.connect("activate", lambda *_: _spawn_bin("dashboard-roast"))
             m_set = Gtk.MenuItem(label="Velpane Settings…")
             m_set.connect("activate", self._on_open_settings)
             m_dis = Gtk.MenuItem(label="Disable Widget Completely")
@@ -3543,6 +3572,11 @@ def main() -> int:
                 m_rb,
                 m_diary,
                 m_study,
+                *(
+                    (m_roast,)
+                    if bool(self.config.get("roast_agent", {}).get("enabled", False))
+                    else ()
+                ),
                 m_set,
                 Gtk.SeparatorMenuItem(),
                 m_dis,
@@ -3789,6 +3823,7 @@ def main() -> int:
                 "today": "_today_expanded",
                 "tomorrow": "_tomorrow_expanded",
                 "backlog": "_backlog_expanded",
+                "projects": "_projects_expanded",
             }
             attr = attr_map.get(sub_key, "_backlog_expanded")
             new_val = not bool(getattr(self, attr, True))
@@ -3799,7 +3834,7 @@ def main() -> int:
             GLib.idle_add(self._fit_window_size)
 
         def _on_open_add_for_bucket(self, _btn: Gtk.Button, bucket: str) -> None:
-            self._add_task_bucket = bucket if bucket in ("today", "tomorrow", "backlog") else "today"
+            self._add_task_bucket = bucket if bucket in ("today", "tomorrow", "backlog", "projects") else "today"
             self._show_add_entry = True
             if "agenda" in self._collapsed_sections:
                 self._collapsed_sections.discard("agenda")
@@ -3809,8 +3844,8 @@ def main() -> int:
             self._load_and_render(animate=False, play_sound=False)
 
         def _on_cycle_add_bucket(self, btn: Gtk.Button, entry: Gtk.Entry) -> None:
-            order = ("today", "tomorrow", "backlog")
-            labels = {"today": "Today", "tomorrow": "Tomorrow", "backlog": "Backlog"}
+            order = ("today", "tomorrow", "backlog", "projects")
+            labels = {"today": "Today", "tomorrow": "Tomorrow", "backlog": "Backlog", "projects": "Projects"}
             cur = self._add_task_bucket if self._add_task_bucket in order else "today"
             nxt = order[(order.index(cur) + 1) % len(order)]
             self._add_task_bucket = nxt
@@ -3860,9 +3895,53 @@ def main() -> int:
                 play_event_sound(paths, self.config, "add")
                 _spawn_bin("dashboard-update", "--render-only")
 
-        def _on_task_toggled(self, _btn: Gtk.CheckButton, task_id: int) -> None:
+        def _sync_rank_badge(self) -> None:
+            rank_cfg = self.config.get("rank", {})
+            want = bool(rank_cfg.get("enabled", False)) and bool(rank_cfg.get("show_corner_badge", True))
+            if want:
+                if self._rank_badge_win is None:
+                    try:
+                        from .rank_badge import create_rank_badge_window
+
+                        self._rank_badge_win = create_rank_badge_window(paths, self.config)
+                        self._rank_badge_win.show_all()
+                    except Exception:
+                        self._rank_badge_win = None
+                else:
+                    try:
+                        self._rank_badge_win.refresh(self.config)
+                    except Exception:
+                        pass
+            else:
+                if self._rank_badge_win is not None:
+                    try:
+                        self._rank_badge_win.destroy()
+                    except Exception:
+                        pass
+                    self._rank_badge_win = None
+
+        def _on_task_toggled(self, btn: Gtk.CheckButton, task_id: int) -> None:
             carry = bool(self.config.get("agenda", {}).get("carry_over_unfinished", True))
+            bucket = "today"
+            try:
+                from .modules.agenda import load_agenda
+
+                _day, tasks = load_agenda(paths, carry_over_unfinished=carry)
+                for t in tasks:
+                    if t.task_id == task_id:
+                        bucket = t.bucket
+                        break
+            except Exception:
+                pass
             toggle_task(paths, task_id, carry_over_unfinished=carry)
+            if bool(self.config.get("rank", {}).get("enabled", False)):
+                try:
+                    from .modules.task_rank import record_task_completion
+
+                    record_task_completion(paths, task_id, bucket=bucket, completed=btn.get_active())
+                except Exception:
+                    pass
+                self._sync_rank_badge()
             play_event_sound(paths, self.config, "check")
             _spawn_bin("dashboard-update", "--render-only")
 
@@ -3873,6 +3952,7 @@ def main() -> int:
 
     win = DashboardWidget()
     win.show_all()
+    win._sync_rank_badge()
     win._sync_collapsed_visibility(animate=False)
     Gtk.main()
     return 0

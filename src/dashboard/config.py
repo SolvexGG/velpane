@@ -252,6 +252,15 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "agent": {"enabled": False, "bg_color": "#0F131C", "bg_opacity": 0.45, "accent_color": "#06B6D4", "text_color": "#E2E8F0", "border_color": "#06B6D4", "border_width": 1.0, "corner_radius": 10, "font_scale": 1.0, "padding": 8, "entry_anim": "inherit", "idle_anim": "none", "curve": "s_curve", "duration_ms": 400},
         },
     },
+    "roast_agent": {
+        "enabled": False,
+        "intensity": "savage",
+        "challenge_hours": 24,
+    },
+    "rank": {
+        "enabled": False,
+        "show_corner_badge": True,
+    },
 }
 
 

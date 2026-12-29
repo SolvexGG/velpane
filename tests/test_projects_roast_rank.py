@@ -15,6 +15,7 @@ from dashboard.modules.roast_agent import (
     CHALLENGE_WIN_RP,
     evaluate_active_challenge,
     generate_roast_and_challenge,
+    sanitize_challenge_taunt,
 )
 from dashboard.modules.task_rank import (
     APEX_THRESHOLD_RP,
@@ -100,6 +101,15 @@ class ProjectsRoastRankTests(unittest.TestCase):
             self.assertIn("Review Chemistry notes", target_titles)
             self.assertNotIn("Ambitious Tomorrow task", target_titles)
             self.assertNotIn("Long-term Godot game project", target_titles)
+
+            # Even if an LLM leaks a Tomorrow task into the challenge dare, the guard replaces it
+            sanitized = sanitize_challenge_taunt(
+                "Finish Ambitious Tomorrow task right now or lose -40 RP!",
+                ["Ambitious Tomorrow task"],
+                state["target_tasks"],
+            )
+            self.assertNotIn("Ambitious Tomorrow task", sanitized)
+            self.assertIn("Review Chemistry notes", sanitized)
 
             # Fail after 25 hours -> brutal failure roast + loss recorded
             failed = evaluate_active_challenge(paths, cfg, now_epoch=t0 + 25 * 3600, use_ai_on_fail=False)

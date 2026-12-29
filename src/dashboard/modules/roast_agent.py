@@ -266,6 +266,36 @@ def evaluate_active_challenge(
     return state
 
 
+def _leaks_tomorrow_task(text: str, tomorrow_titles: list[str], allowed_titles: list[str]) -> bool:
+    """Return True if challenge text accidentally references a Tomorrow task."""
+    low = text.lower()
+    if not low or not tomorrow_titles:
+        return False
+    allowed_low = {t.lower().strip() for t in allowed_titles if t.strip()}
+    for raw in tomorrow_titles:
+        t = raw.lower().strip()
+        if not t or t in allowed_low:
+            continue
+        if len(t) >= 4 and t in low:
+            return True
+    return False
+
+
+def sanitize_challenge_taunt(
+    taunt: str,
+    tomorrow_titles: list[str],
+    picked: list[dict[str, Any]],
+) -> str:
+    """Guarantee the 24h challenge dare NEVER asks the user to do Tomorrow's tasks."""
+    allowed_titles = [str(p.get("title", "")).strip() for p in picked if str(p.get("title", "")).strip()]
+    if taunt.strip() and not _leaks_tomorrow_task(taunt, tomorrow_titles, allowed_titles):
+        return taunt.strip()
+    names = ", ".join(f"'{t}'" for t in allowed_titles[:3])
+    if names:
+        return f"24 hours on the clock, dud — clear {names} today or eat -40 RP."
+    return "24 hours on the clock, dud — clear Today's tasks or eat -40 RP."
+
+
 def generate_roast_and_challenge(
     paths: AppPaths,
     config: dict[str, Any],
@@ -340,22 +370,22 @@ def generate_roast_and_challenge(
             "RULES FOR THE ROAST:\n"
             "- Be genuinely FUNNY and methodical (setup -> punchline), like a comedy roast battle or xQc reacting on stream ('dud', 'chat', gaming/anime metaphors).\n"
             "- NEVER sound genuinely mad, crashing out, bitter, or mean-spirited. NEVER insult the user's self-worth or call them worthless/pathetic/loser. Attack the *list*, the *ambition*, and the *comedy of the schedule*.\n"
-            "- Roast ALL non-empty buckets specifically by task name:\n"
-            "  * Backlog: ancient fossils collecting dust like an abandoned save file.\n"
-            "  * Today's To-Do: untouched while bro is queuing side-quests.\n"
-            "  * Tomorrow's To-Do: hilarious 'big dreamer' main-character over-scheduling when Today isn't even cleared yet (roast it, but NEVER include Tomorrow tasks in today's challenge!).\n"
+            "- Roast ALL non-empty buckets specifically by task name in `roast`:\n"
+            "  * TOP_BACKLOG_TASKS: ancient fossils collecting dust like an abandoned save file.\n"
+            "  * TODAY_TASKS_TO_COMPLETE: untouched while bro is queuing side-quests.\n"
+            "  * TOMORROW_TASKS_DO_NOT_CHALLENGE_TODAY: hilarious 'big dreamer' main-character over-scheduling. Those are TOMORROW's problems — joke about them in `roast`, NEVER ask the user to complete them today!\n"
             "  * Rank & Streak: funny competitive-rank banter.\n"
-            "- For `taunt`: write a punchy 1-2 sentence text-only 24h challenge focused ONLY on `challenge_targets` (Today's tasks + the single most important Backlog task).\n"
-            'Return ONLY valid JSON: {"roast":"3-4 hilarious, punchy roast-battle sentences","challenge_headline":"funny punchy title <=65 chars","taunt":"1-2 sentence text-only 24h dare targeting ONLY challenge_targets with -40 RP banter"}'
+            "- STRICT CHALLENGE RULE for `taunt` and `challenge_headline`: ONLY mention tasks from `ALLOWED_CHALLENGE_TASKS_ONLY` (Today's tasks + at most 1 top Backlog task). NEVER mention any task from `TOMORROW_TASKS_DO_NOT_CHALLENGE_TODAY` in `taunt` or `challenge_headline`!\n"
+            'Return ONLY valid JSON: {"roast":"3-4 hilarious, punchy roast-battle sentences","challenge_headline":"funny punchy title <=65 chars","taunt":"1-2 sentence text-only 24h dare targeting ONLY ALLOWED_CHALLENGE_TASKS_ONLY with -40 RP banter"}'
         )
         payload = {
             "rank": rank_label,
             "daily_task_streak": streak_days,
             "today_done_vs_total": f"{ag.get('done_count', 0)}/{ag.get('total_count', 0)}",
-            "backlog_pending": backlog_pending,
-            "today_pending": today_pending,
-            "tomorrow_pending": tomorrow_pending,
-            "challenge_targets": picked,
+            "TODAY_TASKS_TO_COMPLETE": today_pending,
+            "TOP_BACKLOG_TASKS": backlog_pending,
+            "TOMORROW_TASKS_DO_NOT_CHALLENGE_TODAY": tomorrow_pending,
+            "ALLOWED_CHALLENGE_TASKS_ONLY": [str(p.get("title", "")) for p in picked],
         }
         ai_result, model_label = chat_json_failover(
             paths,
@@ -374,8 +404,15 @@ def generate_roast_and_challenge(
         lvl,
     )
     roast_txt = str((ai_result or {}).get("roast", "")).strip() or fallback["roast"]
-    headline_txt = str((ai_result or {}).get("challenge_headline", "")).strip() or fallback["challenge_headline"]
-    taunt_txt = str((ai_result or {}).get("taunt", "")).strip() or fallback["taunt"]
+    raw_headline = str((ai_result or {}).get("challenge_headline", "")).strip() or fallback["challenge_headline"]
+    allowed_titles = [str(p.get("title", "")) for p in picked]
+    headline_txt = (
+        fallback["challenge_headline"]
+        if _leaks_tomorrow_task(raw_headline, tomorrow_pending, allowed_titles)
+        else raw_headline
+    )
+    raw_taunt = str((ai_result or {}).get("taunt", "")).strip() or fallback["taunt"]
+    taunt_txt = sanitize_challenge_taunt(raw_taunt, tomorrow_pending, picked)
     if not ai_result:
         model_label = f"{model_label} (Offline)" if model_label and model_label != "Offline" else "Offline"
 

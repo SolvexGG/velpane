@@ -124,25 +124,26 @@ def _offline_roast_fallback(
 
     if intensity == "brutal":
         roast = (
-            f"Sitting in {rank_label} with {evidence}? Peak big-dreamer delusion — writing ambitious "
-            f"Today and Tomorrow wishlists doesn't count as actually finishing them."
+            f"Chat, are we seeing this? Bro is parked in {rank_label} with {evidence} — "
+            f"writing a Tomorrow schedule like he's a 10x anime protagonist when Today's list is still on 0% HP. "
+            f"Actual comedy, dud."
         )
-        taunt = "Prove you're not all talk: clear every task below in 24 hours or eat a brutal roast and -40 RP."
+        taunt = "24 hours on the clock, dud — clear these or chat gets to watch you eat -40 RP."
     elif intensity == "playful":
         roast = (
-            f"Big dreamer alert, {rank_label}! You've got {evidence} — love the ambition, "
-            f"now let's see if Today-you can actually keep up with Tomorrow-you's wishlist."
+            f"Okay dud, {rank_label} with {evidence}? Love the main-character ambition, "
+            f"you're queuing Tomorrow's boss fights before even beating the tutorial today."
         )
-        taunt = "Knock these out within 24 hours for +50 bonus RP."
+        taunt = "Clear these in 24 hours and collect an easy +50 RP W."
     else:
         roast = (
-            f"Hardstuck {rank_label} acting like a superhero planner with {evidence}. "
-            f"Stop stacking ambitious Tomorrow tasks when you haven't even survived Today."
+            f"Look at this list, dud — {rank_label} with {evidence}. "
+            f"Bro really wrote a whole Tomorrow fan-fiction while the backlog is sitting there like an abandoned Minecraft server."
         )
-        taunt = "24 hours on the clock. Clear every task below or take the L (-40 RP)."
+        taunt = "24 hours to beat the allegations. Clear every task below or take the -40 RP L."
     return {
         "roast": roast,
-        "challenge_headline": f"24-Hour Reality Check ({len(picked)} tasks)",
+        "challenge_headline": f"24-Hour Beat-The-Allegations Run ({len(picked)} tasks)",
         "taunt": taunt,
     }
 
@@ -151,18 +152,17 @@ def _offline_failure_roast(missed: list[dict[str, Any]], rank_label: str, intens
     titles = ", ".join(f"'{m.get('title', 'task')}'" for m in missed[:3])
     if intensity == "playful":
         return (
-            f"Time's up, {rank_label}! You left {len(missed)} challenged task(s) unfinished ({titles}). "
-            f"Shaking off -40 RP — hit Redemption and bounce back."
+            f"Oof, buzzer beater missed, {rank_label}! {titles} survived the 24h timer. "
+            f"That's -40 RP — run it back on Redemption."
         )
     if intensity == "brutal":
         return (
-            f"24 whole hours and you STILL ducked {titles}. "
-            f"Absolute disasterclass for a {rank_label}. -40 RP deducted and your challenge streak is wiped to zero. "
-            f"Stop making excuses and run the redemption challenge."
+            f"Chat, clip it — 24 whole hours and bro got 3-0'd by {titles}. "
+            f"Peak {rank_label} gameplay right there, -40 RP and the streak is gone. Run it back."
         )
     return (
-        f"You failed the 1-day challenge, {rank_label}. Missed: {titles}. "
-        f"That's -40 RP and a broken streak — prove you're not all talk on the next run."
+        f"Nah dud, {titles} really just outlasted you for a full 24 hours in {rank_label}. "
+        f"-40 RP and a reset streak — hit Redemption and beat the allegations."
     )
 
 
@@ -174,10 +174,11 @@ def _generate_failure_roast_llm(
     intensity: str,
 ) -> tuple[str, str]:
     sys_prompt = (
-        f"You are Velpane's {intensity} AI accountability coach. "
-        "The user FAILED their 24-hour task challenge. Roast them hard (sharp, witty, motivating, "
-        "no slurs or self-harm) citing the exact missed tasks and their current rank. "
-        'Return ONLY valid JSON: {"failure_roast":"2-3 punchy sentences"}'
+        f"You are Velpane's {intensity} comedic roast-battle accountability rival (chaotic Twitch streamer / xQc-style banter). "
+        "The user FAILED their 24-hour task challenge. Roast them in a hilarious, methodical, punchy way — "
+        "like a funny roast battle or Twitch streamer reacting to a whiffed clutch ('dud', 'chat', absurd gaming/anime analogies). "
+        "NEVER sound genuinely angry, toxic, or mean-spirited, and NEVER call them worthless or attack their character — keep it 100% comedy aimed at their tasks, over-ambition, and missed clutch. "
+        'Return ONLY valid JSON: {"failure_roast":"2-3 hilarious, punchy sentences citing the exact missed tasks and rank"}'
     )
     user_prompt = json.dumps(
         {"rank": rank_label, "missed_tasks": [m.get("title", "") for m in missed]},
@@ -325,19 +326,21 @@ def generate_roast_and_challenge(
     model_label = "Offline"
     if use_ai:
         tone_guide = {
-            "playful": "cheeky, teasing, high-energy friend who calls out over-ambition with humor",
-            "savage": "razor-sharp, sarcastic, no-mercy accountability rival who destroys excuses",
-            "brutal": "ruthless, scathing, hilariously unfiltered drill-sergeant rival who tears apart delusion and procrastination (still motivating, zero slurs or self-harm)",
+            "playful": "funny, chaotic Twitch-streamer friend teasing your over-ambitious task list with lighthearted gaming analogies",
+            "savage": "methodical, rapid-fire roast-battle comic with chaotic xQc-style Twitch streamer delivery ('dud', 'chat', absurd comparisons, disbelief at your schedule)",
+            "brutal": "peak chaotic xQc / roast-battle comedy — ruthless, hyper-specific punchlines, absurd gaming/anime metaphors, and comedic disbelief at your schedule",
         }[lvl]
         sys_prompt = (
-            f"You are Velpane's AI Roast & Challenge Agent — a {tone_guide}. "
-            "Do NOT only mention backlog! Call out specific task names across ALL non-empty buckets provided:\n"
-            "- Backlog: rotting graveyard of broken promises.\n"
-            "- Today's To-Do: over-scheduled or still untouched while the clock burns.\n"
-            "- Tomorrow's To-Do: mock their 'big dreamer' / overly ambitious fantasy planning when Today and Backlog aren't even cleared yet.\n"
-            "- Rank & Streak: jab at their current tactical rank and streak.\n"
-            "Be specific, punchy, and actually funny — never generic corporate productivity clichés. "
-            'Return ONLY valid JSON: {"roast":"3-4 sharp, specific sentences roasting backlog + today + tomorrow ambition","challenge_headline":"punchy title <=65 chars","taunt":"1-sentence 24h dare with -40 RP threat"}'
+            f"You are Velpane's AI Roast & Challenge Agent — {tone_guide}. "
+            "RULES FOR THE ROAST:\n"
+            "- Be genuinely FUNNY and methodical (setup -> punchline), like a comedy roast battle or xQc reacting on stream ('dud', 'chat', gaming/anime metaphors).\n"
+            "- NEVER sound genuinely mad, crashing out, bitter, or mean-spirited. NEVER insult the user's self-worth or call them worthless/pathetic/loser. Attack the *list*, the *ambition*, and the *comedy of the schedule*.\n"
+            "- Roast ALL non-empty buckets specifically by task name:\n"
+            "  * Backlog: ancient fossils collecting dust like an abandoned save file.\n"
+            "  * Today's To-Do: untouched while bro is queuing side-quests.\n"
+            "  * Tomorrow's To-Do: hilarious 'big dreamer' main-character over-scheduling when Today isn't even cleared yet.\n"
+            "  * Rank & Streak: funny competitive-rank banter.\n"
+            'Return ONLY valid JSON: {"roast":"3-4 hilarious, punchy roast-battle sentences","challenge_headline":"funny punchy title <=65 chars","taunt":"1-sentence 24h dare with -40 RP banter"}'
         )
         payload = {
             "rank": rank_label,

@@ -255,9 +255,26 @@ def main() -> int:
         def _on_toggle_challenged_task(self, chk: Gtk.CheckButton, task_id: int, bucket: str) -> None:
             cfg = load_config(paths)
             carry = bool(cfg.get("agenda", {}).get("carry_over_unfinished", True))
+            task_rp = None
+            try:
+                from .modules.agenda import load_agenda
+
+                _day, tasks = load_agenda(paths, carry_over_unfinished=carry)
+                for t in tasks:
+                    if t.task_id == task_id:
+                        task_rp = t.rp
+                        break
+            except Exception:
+                pass
             toggle_task(paths, task_id, carry_over_unfinished=carry)
             if cfg.get("rank", {}).get("enabled", False):
-                record_task_completion(paths, task_id, bucket=bucket, completed=chk.get_active())
+                record_task_completion(
+                    paths,
+                    task_id,
+                    bucket=bucket,
+                    completed=chk.get_active(),
+                    base_rp=task_rp,
+                )
             self._state = evaluate_active_challenge(paths, cfg, use_ai_on_fail=False)
             self._render_state()
             self._trigger_widget_refresh()

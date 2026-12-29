@@ -260,6 +260,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "rank": {
         "enabled": False,
         "show_corner_badge": True,
+        "ai_dynamic_rp": True,
     },
 }
 

@@ -1240,7 +1240,10 @@ def main() -> int:
             # Optional AI Roast & Challenge Agent + Tactical Rank System
             roast_card, r_grid = self._make_card("Optional: AI Roast Agent & Tactical Rank")
             roast_cfg = self.config.setdefault("roast_agent", {"enabled": False, "intensity": "savage", "challenge_hours": 24})
-            rank_cfg = self.config.setdefault("rank", {"enabled": False, "show_corner_badge": True})
+            rank_cfg = self.config.setdefault(
+                "rank",
+                {"enabled": False, "show_corner_badge": True, "ai_dynamic_rp": True},
+            )
 
             roast_sw = Gtk.Switch()
             roast_sw.set_active(bool(roast_cfg.get("enabled", False)))
@@ -1268,9 +1271,15 @@ def main() -> int:
             badge_sw.connect("notify::active", self._on_rank_switch, "show_corner_badge")
             self._row(r_grid, 3, "Show Top-Right Rank Badge (in Velpane)", badge_sw)
 
+            ai_rp_sw = Gtk.Switch()
+            ai_rp_sw.set_active(bool(rank_cfg.get("ai_dynamic_rp", True)))
+            ai_rp_sw.set_halign(Gtk.Align.START)
+            ai_rp_sw.connect("notify::active", self._on_rank_switch, "ai_dynamic_rp")
+            self._row(r_grid, 4, "AI Dynamic RP Auditor (batched & cached)", ai_rp_sw)
+
             open_roast_btn = Gtk.Button(label="Pop Out Roast Window (Optional)")
             open_roast_btn.connect("clicked", self._on_launch_roast_window)
-            self._row(r_grid, 4, "Standalone View", open_roast_btn)
+            self._row(r_grid, 5, "Standalone View", open_roast_btn)
 
             box.pack_start(roast_card, False, False, 4)
 

@@ -19,21 +19,34 @@ class TaskItem:
     created_date: str = ""
     is_backlog: bool = False
     bucket: str = "today"
+    rp: int | None = None
+    difficulty: str = ""
+    rp_audited: bool = False
 
     def __post_init__(self) -> None:
         if self.bucket not in VALID_BUCKETS:
             self.bucket = "backlog" if self.is_backlog else "today"
         self.is_backlog = self.bucket == "backlog"
+        if self.rp is not None:
+            try:
+                val = int(self.rp)
+                self.rp = val if val > 0 else None
+            except (TypeError, ValueError):
+                self.rp = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "id": self.task_id,
             "title": self.title,
             "completed": self.completed,
             "created_date": self.created_date,
             "is_backlog": self.bucket == "backlog",
             "bucket": self.bucket,
+            "rp": self.rp,
+            "difficulty": self.difficulty,
+            "rp_audited": bool(self.rp_audited),
         }
+        return payload
 
 
 def _today_iso() -> str:
@@ -76,6 +89,17 @@ def _sanitize_tasks(raw_tasks: Any, default_date: str) -> list[TaskItem]:
         raw_bucket = str(entry.get("bucket", "")).strip().lower()
         is_backlog = bool(entry.get("is_backlog", False))
         bucket = raw_bucket if raw_bucket in VALID_BUCKETS else ("backlog" if is_backlog else "today")
+        raw_rp = entry.get("rp")
+        parsed_rp: int | None = None
+        if raw_rp is not None and not isinstance(raw_rp, bool):
+            try:
+                iv = int(raw_rp)
+                if iv > 0:
+                    parsed_rp = iv
+            except (TypeError, ValueError):
+                parsed_rp = None
+        difficulty = str(entry.get("difficulty", "") or "").strip()[:32]
+        rp_audited = bool(entry.get("rp_audited", False)) and parsed_rp is not None
         result.append(
             TaskItem(
                 task_id=tid,
@@ -84,6 +108,9 @@ def _sanitize_tasks(raw_tasks: Any, default_date: str) -> list[TaskItem]:
                 created_date=created,
                 is_backlog=(bucket == "backlog"),
                 bucket=bucket,
+                rp=parsed_rp,
+                difficulty=difficulty,
+                rp_audited=rp_audited,
             )
         )
     return result
@@ -109,7 +136,7 @@ def load_agenda(
             if t.completed:
                 continue
             if t.bucket == "tomorrow":
-                # Midnight flush: Tomorrow's list becomes Today's list, leaving Tomorrow blank
+                # Midnight flush: Tomorrow's list becomes Today's list, preserving cached RP grade
                 rolled.append(
                     TaskItem(
                         task_id=t.task_id,
@@ -118,6 +145,9 @@ def load_agenda(
                         created_date=current_day,
                         is_backlog=False,
                         bucket="today",
+                        rp=t.rp,
+                        difficulty=t.difficulty,
+                        rp_audited=t.rp_audited,
                     )
                 )
             elif carry_over_unfinished:
@@ -129,6 +159,9 @@ def load_agenda(
                         created_date=t.created_date or stored_day,
                         is_backlog=True,
                         bucket="backlog",
+                        rp=t.rp,
+                        difficulty=t.difficulty,
+                        rp_audited=t.rp_audited,
                     )
                 )
         tasks = rolled
@@ -184,10 +217,41 @@ def edit_task(
     day_str, tasks = load_agenda(paths, carry_over_unfinished=carry_over_unfinished)
     for task in tasks:
         if task.task_id == task_id:
-            task.title = cleaned
+            if task.title != cleaned:
+                task.title = cleaned
+                # Clear cached RP so edited task can be re-graded once
+                task.rp = None
+                task.difficulty = ""
+                task.rp_audited = False
             save_agenda(paths, tasks, day_str)
             return True
     return False
+
+
+def update_task_rp_batch(
+    paths: AppPaths,
+    grades: dict[int, tuple[int, str]],
+    carry_over_unfinished: bool = True,
+) -> int:
+    """Persist cached (rp, difficulty) grades for one or more tasks atomically."""
+    if not grades:
+        return 0
+    day_str, tasks = load_agenda(paths, carry_over_unfinished=carry_over_unfinished)
+    updated = 0
+    for task in tasks:
+        if task.task_id in grades:
+            rp_val, diff_label = grades[task.task_id]
+            try:
+                safe_rp = max(1, int(rp_val))
+            except (TypeError, ValueError):
+                continue
+            task.rp = safe_rp
+            task.difficulty = str(diff_label or "").strip()[:32]
+            task.rp_audited = True
+            updated += 1
+    if updated > 0:
+        save_agenda(paths, tasks, day_str)
+    return updated
 
 
 def toggle_task(paths: AppPaths, task_id: int, carry_over_unfinished: bool = True) -> bool:
@@ -261,5 +325,4 @@ def build_agenda_snapshot(paths: AppPaths, config: dict[str, Any]) -> dict[str, 
         "tomorrow_tasks": tomorrow_dicts,
         "backlog_tasks": backlog_dicts,
         "projects_tasks": projects_dicts,
-        "tasks": today_dicts + tomorrow_dicts + backlog_dicts + projects_dicts,
     }

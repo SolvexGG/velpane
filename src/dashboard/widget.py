@@ -998,6 +998,8 @@ def main() -> int:
             self._backlog_expanded: bool = True
             self._projects_expanded: bool = True
             self._roast_busy: bool = False
+            self._rp_audit_timer_id: int = 0
+            self._rp_audit_busy: bool = False
             self._sections_scroll: Gtk.ScrolledWindow | None = None
             self._saved_scroll_y: float = 0.0
             self._agenda_last_day: str = date.today().isoformat()
@@ -2803,6 +2805,20 @@ def main() -> int:
                                     age_lbl.set_tooltip_text(f"From {c_date}")
                                 t_row.pack_start(age_lbl, False, False, 2)
 
+                        if bool(self.config.get("rank", {}).get("enabled", False)):
+                            raw_rp = task.get("rp")
+                            if isinstance(raw_rp, int) and raw_rp > 0:
+                                rp_lbl = Gtk.Label(label=f"+{raw_rp}")
+                                rp_lbl.set_valign(Gtk.Align.START)
+                                rp_lbl.get_style_context().add_class("backlog-age")
+                                diff_txt = str(task.get("difficulty", "") or "").strip()
+                                rp_lbl.set_tooltip_text(
+                                    f"{diff_txt} (+{raw_rp} base RP)" if diff_txt else f"+{raw_rp} base RP"
+                                )
+                                t_row.pack_start(rp_lbl, False, False, 2)
+                            elif not is_done and not bool(task.get("rp_audited", False)):
+                                self._schedule_rp_audit()
+
                         edit_btn = Gtk.Button(label="✎")
                         edit_btn.set_tooltip_text("Edit task")
                         edit_btn.set_valign(Gtk.Align.START)
@@ -4064,14 +4080,69 @@ def main() -> int:
             self._load_and_render(animate=False, play_sound=False)
             return False
 
+        def _schedule_rp_audit(self) -> None:
+            """Debounce batched RP grading (~5s) so rapid task entry triggers only 1 tiny call."""
+            if self._rp_audit_busy or not bool(self.config.get("rank", {}).get("enabled", False)):
+                return
+            if self._rp_audit_timer_id:
+                try:
+                    GLib.source_remove(self._rp_audit_timer_id)
+                except Exception:
+                    pass
+                self._rp_audit_timer_id = 0
+            self._rp_audit_timer_id = GLib.timeout_add(5000, self._run_debounced_rp_audit)
+
+        def _run_debounced_rp_audit(self) -> bool:
+            self._rp_audit_timer_id = 0
+            if self._rp_audit_busy or not bool(self.config.get("rank", {}).get("enabled", False)):
+                return False
+            self._rp_audit_busy = True
+
+            def _worker() -> None:
+                updated = False
+                try:
+                    from .modules.rp_auditor import audit_ungraded_tasks
+
+                    grades = audit_ungraded_tasks(paths, self.config)
+                    updated = bool(grades)
+                except Exception:
+                    updated = False
+                GLib.idle_add(self._on_rp_audit_done, updated)
+
+            threading.Thread(target=_worker, daemon=True).start()
+            return False
+
+        def _on_rp_audit_done(self, updated: bool) -> bool:
+            self._rp_audit_busy = False
+            if updated:
+                _spawn_bin("dashboard-update", "--render-only")
+            return False
+
         def _on_inline_roast_task_toggled(self, btn: Gtk.CheckButton, task_id: int, bucket: str) -> None:
             carry = bool(self.config.get("agenda", {}).get("carry_over_unfinished", True))
+            task_rp = None
+            try:
+                from .modules.agenda import load_agenda
+
+                _day, tasks = load_agenda(paths, carry_over_unfinished=carry)
+                for t in tasks:
+                    if t.task_id == task_id:
+                        task_rp = t.rp
+                        break
+            except Exception:
+                pass
             toggle_task(paths, task_id, carry_over_unfinished=carry)
             if bool(self.config.get("rank", {}).get("enabled", False)):
                 try:
                     from .modules.task_rank import record_task_completion
 
-                    record_task_completion(paths, task_id, bucket=bucket, completed=btn.get_active())
+                    record_task_completion(
+                        paths,
+                        task_id,
+                        bucket=bucket,
+                        completed=btn.get_active(),
+                        base_rp=task_rp,
+                    )
                 except Exception:
                     pass
             try:
@@ -4086,6 +4157,7 @@ def main() -> int:
         def _on_task_toggled(self, btn: Gtk.CheckButton, task_id: int) -> None:
             carry = bool(self.config.get("agenda", {}).get("carry_over_unfinished", True))
             bucket = "today"
+            task_rp = None
             try:
                 from .modules.agenda import load_agenda
 
@@ -4093,6 +4165,7 @@ def main() -> int:
                 for t in tasks:
                     if t.task_id == task_id:
                         bucket = t.bucket
+                        task_rp = t.rp
                         break
             except Exception:
                 pass
@@ -4101,7 +4174,13 @@ def main() -> int:
                 try:
                     from .modules.task_rank import record_task_completion
 
-                    record_task_completion(paths, task_id, bucket=bucket, completed=btn.get_active())
+                    record_task_completion(
+                        paths,
+                        task_id,
+                        bucket=bucket,
+                        completed=btn.get_active(),
+                        base_rp=task_rp,
+                    )
                 except Exception:
                     pass
             play_event_sound(paths, self.config, "check")

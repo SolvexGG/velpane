@@ -24,12 +24,23 @@ def create_inline_rank_widget(paths: AppPaths, config: dict[str, Any]) -> Any:
 
     snap = build_rank_snapshot(paths)
     da = Gtk.DrawingArea()
-    da.set_size_request(210, 36)
+    da.set_size_request(232, 36)
     da.set_hexpand(True)
-    da.set_tooltip_text(
-        f"Tactical Rank: {snap['label']} ({snap['rp']} RP) · "
-        f"Streak: {snap['current_streak']}d ({snap['multiplier']}x RP)"
-    )
+
+    season_lbl = str(snap.get("season_label", ""))
+    days_left = int(snap.get("season_days_remaining", 0))
+    apex_target = int(snap.get("apex_threshold", 7200))
+    pace_scale = float(snap.get("pace_scale", 1.0))
+    lock_txt = " (Locked)" if snap.get("apex_locked") else f" ({pace_scale:.2f}x pace)"
+    shields = int(snap.get("streak_shields", 0))
+    shields_max = int(snap.get("streak_shields_max", 3))
+    tip_lines = [
+        f"Tactical Rank: {snap['label']} ({snap['rp']:,} / {apex_target:,} RP{lock_txt})",
+        f"Streak: {snap['current_streak']}d ({snap['multiplier']}x RP) · Shields: {shields}/{shields_max}",
+    ]
+    if season_lbl:
+        tip_lines.append(f"Season: {season_lbl} · {days_left}d left · Peak: {snap.get('peak_label', snap['label'])}")
+    da.set_tooltip_text("\n".join(tip_lines))
 
     def _on_draw(widget: Gtk.DrawingArea, cr: cairo.Context) -> bool:
         alloc = widget.get_allocation()
@@ -40,8 +51,8 @@ def create_inline_rank_widget(paths: AppPaths, config: dict[str, Any]) -> Any:
         c2_r, c2_g, c2_b = hex_to_rgb(str(snap.get("accent_hex", "#475569")))
         bg_r, bg_g, bg_b = hex_to_rgb(str(config.get("theme", {}).get("bg_color", "#0D111C")))
 
-        # Right-aligned pill occupying up to 216px in the top-right corner of the main window
-        pill_w = min(w - 2.0, 216.0)
+        # Right-aligned pill occupying up to 236px in the top-right corner of the main window
+        pill_w = min(w - 2.0, 236.0)
         pill_h = min(h - 2.0, 34.0)
         rx = w - pill_w - 1.0
         ry = (h - pill_h) / 2.0
@@ -90,19 +101,24 @@ def create_inline_rank_widget(paths: AppPaths, config: dict[str, Any]) -> Any:
         cr.move_to(cx - ext.width / 2.0 - ext.x_bearing, cy + ext.height / 2.0)
         cr.show_text(emblem)
 
-        # Rank title + streak on top line
+        # Rank title + compact RP / streak / shield meta on top line
         tx = rx + 41.0
         label = str(snap.get("label", "Drifter I")).upper()
-        cr.set_font_size(9.8)
+        cr.set_font_size(9.5)
         cr.set_source_rgba(c1_r, c1_g, c1_b, 0.98)
         cr.move_to(tx, ry + 15.0)
         cr.show_text(label)
 
         streak = int(snap.get("current_streak", 0))
         rp = int(snap.get("rp", 0))
-        meta = f"{rp} RP · 🔥{streak}d" if streak > 0 else f"{rp} RP"
+        parts = [f"{rp} RP"]
+        if streak > 0:
+            parts.append(f"🔥{streak}d")
+        if shields > 0:
+            parts.append(f"🛡{shields}")
+        meta = " · ".join(parts)
         cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
-        cr.set_font_size(8.4)
+        cr.set_font_size(8.2)
         m_ext = cr.text_extents(meta)
         cr.set_source_rgba(0.86, 0.91, 0.96, 0.82)
         cr.move_to(rx + pill_w - m_ext.width - 9.0, ry + 15.0)

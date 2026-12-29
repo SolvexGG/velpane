@@ -2975,24 +2975,20 @@ def main() -> int:
                         t_lbl.set_xalign(0.0)
                         t_lbl.get_style_context().add_class("item-muted")
                         msg_box.pack_start(t_lbl, False, False, 0)
-                    r_body.pack_start(msg_box, False, False, 2)
 
                     targets = rst.get("target_tasks", [])
                     if targets:
-                        hl = Gtk.Label(label=str(rst.get("challenge_headline") or "1-DAY CHALLENGE"))
-                        hl.set_xalign(0.0)
-                        hl.get_style_context().add_class("backlog-hdr")
-                        r_body.pack_start(hl, False, False, 0)
-                        for item in targets:
-                            tid = int(item.get("id", 0))
-                            bkt = str(item.get("bucket", "today"))
-                            chk = Gtk.CheckButton(label=f"[{bkt.upper()}] {item.get('title', '')}")
-                            is_d = bool(item.get("completed", False))
-                            chk.set_active(is_d)
-                            chk.get_style_context().add_class("task-done" if is_d else "task-check")
-                            self._configure_wrap_check(chk)
-                            chk.connect("toggled", self._on_inline_roast_task_toggled, tid, bkt)
-                            r_body.pack_start(chk, False, False, 1)
+                        done_n = sum(1 for item in targets if bool(item.get("completed", False)))
+                        names = ", ".join(f"'{item.get('title', '')}'" for item in targets)
+                        chal_lbl = Gtk.Label(
+                            label=f"Challenge ({done_n}/{len(targets)} done): {names}"
+                        )
+                        chal_lbl.set_line_wrap(True)
+                        chal_lbl.set_xalign(0.0)
+                        chal_lbl.get_style_context().add_class("backlog-hdr")
+                        msg_box.pack_start(chal_lbl, False, False, 2)
+
+                    r_body.pack_start(msg_box, False, False, 2)
 
                     cta_lbl = (
                         "Cooking roast…"

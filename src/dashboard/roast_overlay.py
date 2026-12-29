@@ -318,20 +318,24 @@ def main() -> int:
 
             targets = st.get("target_tasks", [])
             if not targets:
-                em = Gtk.Label(label="No active challenge tasks. Add items to Today, Tomorrow, or Backlog.")
+                em = Gtk.Label(label="No active challenge tasks. Add items to Today or Backlog.")
                 em.set_line_wrap(True)
                 em.set_xalign(0.0)
                 em.get_style_context().add_class("roast-sub")
                 self.tasks_box.pack_start(em, False, False, 2)
             else:
-                for item in targets:
-                    tid = int(item.get("id", 0))
-                    bucket = str(item.get("bucket", "today"))
-                    tag = f"[{bucket.upper()}] "
-                    chk = Gtk.CheckButton(label=f"{tag}{item.get('title', '')}")
-                    chk.set_active(bool(item.get("completed", False)))
-                    chk.connect("toggled", self._on_toggle_challenged_task, tid, bucket)
-                    self.tasks_box.pack_start(chk, False, False, 1)
+                done_n = sum(1 for item in targets if bool(item.get("completed", False)))
+                lines = [
+                    f"{'✓' if item.get('completed') else '•'} {item.get('title', '')}"
+                    for item in targets
+                ]
+                summary = Gtk.Label(
+                    label=f"Progress: {done_n}/{len(targets)} cleared (check off in Tasks)\n" + "\n".join(lines)
+                )
+                summary.set_line_wrap(True)
+                summary.set_xalign(0.0)
+                summary.get_style_context().add_class("roast-body")
+                self.tasks_box.pack_start(summary, False, False, 2)
             self.tasks_box.show_all()
 
     win = RoastWindow()

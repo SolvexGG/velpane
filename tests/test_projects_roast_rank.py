@@ -89,6 +89,7 @@ class ProjectsRoastRankTests(unittest.TestCase):
 
             t_back = add_task(paths, "Finish Physics rotational PYQs", bucket="backlog")
             t_today = add_task(paths, "Review Chemistry notes", bucket="today")
+            add_task(paths, "Ambitious Tomorrow task", bucket="tomorrow")
             add_task(paths, "Long-term Godot game project", bucket="projects")
 
             t0 = 1_700_000_000.0
@@ -97,6 +98,7 @@ class ProjectsRoastRankTests(unittest.TestCase):
             target_titles = [t["title"] for t in state["target_tasks"]]
             self.assertIn("Finish Physics rotational PYQs", target_titles)
             self.assertIn("Review Chemistry notes", target_titles)
+            self.assertNotIn("Ambitious Tomorrow task", target_titles)
             self.assertNotIn("Long-term Godot game project", target_titles)
 
             # Fail after 25 hours -> brutal failure roast + loss recorded

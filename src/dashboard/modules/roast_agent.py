@@ -52,20 +52,21 @@ def save_roast_state(paths: AppPaths, state: dict[str, Any]) -> bool:
     return write_json_atomic(roast_state_file(paths), state, fsync=False)
 
 
-def _pick_challenge_tasks(ag: dict[str, Any], limit: int = 4) -> list[dict[str, Any]]:
-    """Pick a balanced mix of pending tasks across Backlog, Today, and Tomorrow (excludes Projects)."""
-    buckets = {
-        "backlog": [t for t in ag.get("backlog_tasks", []) if not bool(t.get("completed", False))],
-        "today": [t for t in ag.get("today_tasks", []) if not bool(t.get("completed", False))],
-        "tomorrow": [t for t in ag.get("tomorrow_tasks", []) if not bool(t.get("completed", False))],
-    }
+def _pick_challenge_tasks(ag: dict[str, Any], limit: int = 3) -> list[dict[str, Any]]:
+    """Pick Today's pending tasks plus at most 1 most-important (oldest) Backlog task.
+
+    Strictly excludes Tomorrow's tasks and Long-Term Projects from the 1-day challenge.
+    """
+    today_pending = [t for t in ag.get("today_tasks", []) if not bool(t.get("completed", False))]
+    backlog_pending = [t for t in ag.get("backlog_tasks", []) if not bool(t.get("completed", False))]
+
     picked: list[dict[str, Any]] = []
     seen: set[int] = set()
 
-    def _take(task: dict[str, Any], default_bucket: str) -> bool:
+    def _take(task: dict[str, Any], default_bucket: str) -> None:
         tid = int(task.get("id", 0))
         if tid <= 0 or tid in seen:
-            return False
+            return
         seen.add(tid)
         picked.append(
             {
@@ -75,20 +76,24 @@ def _pick_challenge_tasks(ag: dict[str, Any], limit: int = 4) -> list[dict[str, 
                 "age_label": str(task.get("age_label", "")),
             }
         )
-        return True
 
-    # Round-robin across backlog -> today -> tomorrow so all three get represented
-    idx = 0
-    while len(picked) < limit:
-        added_any = False
-        for key in ("backlog", "today", "tomorrow"):
-            lst = buckets[key]
-            if idx < len(lst) and len(picked) < limit:
-                if _take(lst[idx], key):
-                    added_any = True
-        if not added_any:
+    # Focus on Today's tasks first (leave 1 slot for the oldest/most important Backlog task if present)
+    today_cap = limit - 1 if (backlog_pending and limit >= 2) else limit
+    for task in today_pending[:today_cap]:
+        _take(task, "today")
+
+    # Add the single most important (oldest) Backlog task
+    if backlog_pending and len(picked) < limit:
+        _take(backlog_pending[0], "backlog")
+
+    # If Today had fewer tasks than today_cap, fill remaining slots from Today first, then at most 1 extra Backlog
+    for task in today_pending[today_cap:]:
+        if len(picked) >= limit:
             break
-        idx += 1
+        _take(task, "today")
+    if not today_pending and len(backlog_pending) > 1 and len(picked) < min(2, limit):
+        _take(backlog_pending[1], "backlog")
+
     return picked
 
 
@@ -338,9 +343,10 @@ def generate_roast_and_challenge(
             "- Roast ALL non-empty buckets specifically by task name:\n"
             "  * Backlog: ancient fossils collecting dust like an abandoned save file.\n"
             "  * Today's To-Do: untouched while bro is queuing side-quests.\n"
-            "  * Tomorrow's To-Do: hilarious 'big dreamer' main-character over-scheduling when Today isn't even cleared yet.\n"
+            "  * Tomorrow's To-Do: hilarious 'big dreamer' main-character over-scheduling when Today isn't even cleared yet (roast it, but NEVER include Tomorrow tasks in today's challenge!).\n"
             "  * Rank & Streak: funny competitive-rank banter.\n"
-            'Return ONLY valid JSON: {"roast":"3-4 hilarious, punchy roast-battle sentences","challenge_headline":"funny punchy title <=65 chars","taunt":"1-sentence 24h dare with -40 RP banter"}'
+            "- For `taunt`: write a punchy 1-2 sentence text-only 24h challenge focused ONLY on `challenge_targets` (Today's tasks + the single most important Backlog task).\n"
+            'Return ONLY valid JSON: {"roast":"3-4 hilarious, punchy roast-battle sentences","challenge_headline":"funny punchy title <=65 chars","taunt":"1-2 sentence text-only 24h dare targeting ONLY challenge_targets with -40 RP banter"}'
         )
         payload = {
             "rank": rank_label,

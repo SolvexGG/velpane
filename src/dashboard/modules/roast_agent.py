@@ -52,34 +52,51 @@ def save_roast_state(paths: AppPaths, state: dict[str, Any]) -> bool:
     return write_json_atomic(roast_state_file(paths), state, fsync=False)
 
 
-def _pick_challenge_tasks(ag: dict[str, Any], limit: int = 3) -> list[dict[str, Any]]:
-    """Pick up to `limit` pending tasks from Backlog -> Today -> Tomorrow (excludes Projects)."""
+def _pick_challenge_tasks(ag: dict[str, Any], limit: int = 4) -> list[dict[str, Any]]:
+    """Pick a balanced mix of pending tasks across Backlog, Today, and Tomorrow (excludes Projects)."""
+    buckets = {
+        "backlog": [t for t in ag.get("backlog_tasks", []) if not bool(t.get("completed", False))],
+        "today": [t for t in ag.get("today_tasks", []) if not bool(t.get("completed", False))],
+        "tomorrow": [t for t in ag.get("tomorrow_tasks", []) if not bool(t.get("completed", False))],
+    }
     picked: list[dict[str, Any]] = []
     seen: set[int] = set()
-    for key in ("backlog_tasks", "today_tasks", "tomorrow_tasks"):
-        for task in ag.get(key, []):
-            if bool(task.get("completed", False)):
-                continue
-            tid = int(task.get("id", 0))
-            if tid <= 0 or tid in seen:
-                continue
-            seen.add(tid)
-            picked.append(
-                {
-                    "id": tid,
-                    "title": str(task.get("title", "")).strip(),
-                    "bucket": str(task.get("bucket", "today")),
-                    "age_label": str(task.get("age_label", "")),
-                }
-            )
-            if len(picked) >= limit:
-                return picked
+
+    def _take(task: dict[str, Any], default_bucket: str) -> bool:
+        tid = int(task.get("id", 0))
+        if tid <= 0 or tid in seen:
+            return False
+        seen.add(tid)
+        picked.append(
+            {
+                "id": tid,
+                "title": str(task.get("title", "")).strip(),
+                "bucket": str(task.get("bucket", default_bucket)),
+                "age_label": str(task.get("age_label", "")),
+            }
+        )
+        return True
+
+    # Round-robin across backlog -> today -> tomorrow so all three get represented
+    idx = 0
+    while len(picked) < limit:
+        added_any = False
+        for key in ("backlog", "today", "tomorrow"):
+            lst = buckets[key]
+            if idx < len(lst) and len(picked) < limit:
+                if _take(lst[idx], key):
+                    added_any = True
+        if not added_any:
+            break
+        idx += 1
     return picked
 
 
 def _offline_roast_fallback(
     picked: list[dict[str, Any]],
-    backlog_count: int,
+    backlog_titles: list[str],
+    today_titles: list[str],
+    tomorrow_titles: list[str],
     rank_label: str,
     intensity: str,
 ) -> dict[str, str]:
@@ -87,30 +104,45 @@ def _offline_roast_fallback(
         return {
             "roast": f"Empty list at {rank_label}? Either you're actually locked in or you're hiding your tasks from me.",
             "challenge_headline": "Add at least one real task before trying to flex.",
-            "taunt": "No tasks, no RP. Put something on Today or Backlog.",
+            "taunt": "No tasks, no RP. Put something on Today, Tomorrow, or Backlog.",
         }
-    first = picked[0]["title"]
+
+    parts: list[str] = []
+    if backlog_titles:
+        parts.append(
+            f"{len(backlog_titles)} rotting backlog task(s) (like '{backlog_titles[0]}')"
+        )
+    if today_titles:
+        parts.append(
+            f"{len(today_titles)} unfinished Today task(s) ('{today_titles[0]}')"
+        )
+    if tomorrow_titles:
+        parts.append(
+            f"and you're already daydreaming about '{tomorrow_titles[0]}' for Tomorrow"
+        )
+    evidence = ", ".join(parts) if parts else f"'{picked[0]['title']}'"
+
     if intensity == "brutal":
         roast = (
-            f"{backlog_count} rotting backlog tasks and you're still sitting in {rank_label}? "
-            f"'{first}' has been staring at you while you find new ways to procrastinate."
+            f"Sitting in {rank_label} with {evidence}? Peak big-dreamer delusion — writing ambitious "
+            f"Today and Tomorrow wishlists doesn't count as actually finishing them."
         )
-        taunt = "Finish all of these in 24 hours or eat a brutal roast and -40 RP."
+        taunt = "Prove you're not all talk: clear every task below in 24 hours or eat a brutal roast and -40 RP."
     elif intensity == "playful":
         roast = (
-            f"Hey {rank_label}, your backlog has {backlog_count} items waving for attention — "
-            f"especially '{first}'. Time to stop postponing and knock them out!"
+            f"Big dreamer alert, {rank_label}! You've got {evidence} — love the ambition, "
+            f"now let's see if Today-you can actually keep up with Tomorrow-you's wishlist."
         )
-        taunt = "Clear these within 24 hours for +50 bonus RP."
+        taunt = "Knock these out within 24 hours for +50 bonus RP."
     else:
         roast = (
-            f"Hardstuck {rank_label} with {backlog_count} backlog tasks collecting dust. "
-            f"'{first}' isn't going to finish itself while you alt-tab."
+            f"Hardstuck {rank_label} acting like a superhero planner with {evidence}. "
+            f"Stop stacking ambitious Tomorrow tasks when you haven't even survived Today."
         )
         taunt = "24 hours on the clock. Clear every task below or take the L (-40 RP)."
     return {
         "roast": roast,
-        "challenge_headline": f"24-Hour Accountability Challenge ({len(picked)} tasks)",
+        "challenge_headline": f"24-Hour Reality Check ({len(picked)} tasks)",
         "taunt": taunt,
     }
 
@@ -247,14 +279,30 @@ def generate_roast_and_challenge(
     hours = max(1, min(72, int(roast_cfg.get("challenge_hours", 24) or 24)))
 
     ag = build_agenda_snapshot(paths, config)
-    picked = _pick_challenge_tasks(ag, limit=3)
-    backlog_count = int(ag.get("backlog_pending_count", 0))
+    picked = _pick_challenge_tasks(ag, limit=4)
+    backlog_pending = [
+        {"title": str(t.get("title", "")).strip(), "age": str(t.get("age_label", ""))}
+        for t in ag.get("backlog_tasks", [])
+        if not bool(t.get("completed", False))
+    ][:8]
+    today_pending = [
+        str(t.get("title", "")).strip()
+        for t in ag.get("today_tasks", [])
+        if not bool(t.get("completed", False))
+    ][:8]
+    tomorrow_pending = [
+        str(t.get("title", "")).strip()
+        for t in ag.get("tomorrow_tasks", [])
+        if not bool(t.get("completed", False))
+    ][:8]
+    backlog_titles = [b["title"] for b in backlog_pending]
+
     rank_snap = build_rank_snapshot(paths)
     rank_label = str(rank_snap.get("label", "Drifter I"))
     streak_days = int(rank_snap.get("current_streak", 0))
 
     if not picked:
-        fallback = _offline_roast_fallback([], backlog_count, rank_label, lvl)
+        fallback = _offline_roast_fallback([], [], [], [], rank_label, lvl)
         state = {
             **prev,
             "status": "idle",
@@ -276,27 +324,46 @@ def generate_roast_and_challenge(
     ai_result: dict[str, Any] | None = None
     model_label = "Offline"
     if use_ai:
+        tone_guide = {
+            "playful": "cheeky, teasing, high-energy friend who calls out over-ambition with humor",
+            "savage": "razor-sharp, sarcastic, no-mercy accountability rival who destroys excuses",
+            "brutal": "ruthless, scathing, hilariously unfiltered drill-sergeant rival who tears apart delusion and procrastination (still motivating, zero slurs or self-harm)",
+        }[lvl]
         sys_prompt = (
-            f"You are Velpane's {lvl} AI productivity roast & challenge agent. "
-            "Roast the user's procrastination based on their backlog, today/tomorrow tasks, rank, and streak "
-            "(witty, punchy, motivating; never slurs or self-harm), then dare them to finish the listed target tasks within 24 hours. "
-            'Return ONLY valid JSON: {"roast":"2-3 sharp sentences","challenge_headline":"short punchy title <=65 chars","taunt":"1-sentence 24h dare"}'
+            f"You are Velpane's AI Roast & Challenge Agent — a {tone_guide}. "
+            "Do NOT only mention backlog! Call out specific task names across ALL non-empty buckets provided:\n"
+            "- Backlog: rotting graveyard of broken promises.\n"
+            "- Today's To-Do: over-scheduled or still untouched while the clock burns.\n"
+            "- Tomorrow's To-Do: mock their 'big dreamer' / overly ambitious fantasy planning when Today and Backlog aren't even cleared yet.\n"
+            "- Rank & Streak: jab at their current tactical rank and streak.\n"
+            "Be specific, punchy, and actually funny — never generic corporate productivity clichés. "
+            'Return ONLY valid JSON: {"roast":"3-4 sharp, specific sentences roasting backlog + today + tomorrow ambition","challenge_headline":"punchy title <=65 chars","taunt":"1-sentence 24h dare with -40 RP threat"}'
         )
         payload = {
             "rank": rank_label,
             "daily_task_streak": streak_days,
-            "backlog_pending_count": backlog_count,
-            "target_tasks": picked,
+            "today_done_vs_total": f"{ag.get('done_count', 0)}/{ag.get('total_count', 0)}",
+            "backlog_pending": backlog_pending,
+            "today_pending": today_pending,
+            "tomorrow_pending": tomorrow_pending,
+            "challenge_targets": picked,
         }
         ai_result, model_label = chat_json_failover(
             paths,
             config,
             sys_prompt,
             json.dumps(payload, ensure_ascii=False),
-            max_tokens=360,
+            max_tokens=420,
         )
 
-    fallback = _offline_roast_fallback(picked, backlog_count, rank_label, lvl)
+    fallback = _offline_roast_fallback(
+        picked,
+        backlog_titles,
+        today_pending,
+        tomorrow_pending,
+        rank_label,
+        lvl,
+    )
     roast_txt = str((ai_result or {}).get("roast", "")).strip() or fallback["roast"]
     headline_txt = str((ai_result or {}).get("challenge_headline", "")).strip() or fallback["challenge_headline"]
     taunt_txt = str((ai_result or {}).get("taunt", "")).strip() or fallback["taunt"]

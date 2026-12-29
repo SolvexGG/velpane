@@ -1593,8 +1593,24 @@ def main() -> int:
             return True
 
         def _on_button_press(self, _w: Any, event: Any) -> bool:
-            if self._has_open_inline_input():
-                self._on_cancel_inline_inputs()
+            if self._has_open_inline_input() and not self._has_active_inline_popup():
+                clicked_inline = False
+                for gw in self._inline_group_widgets:
+                    try:
+                        if not gw.get_mapped():
+                            continue
+                        coords = gw.translate_coordinates(self, 0, 0)
+                        if coords is None:
+                            continue
+                        gx, gy = coords
+                        alloc_g = gw.get_allocation()
+                        if gx <= event.x <= gx + alloc_g.width and gy <= event.y <= gy + alloc_g.height:
+                            clicked_inline = True
+                            break
+                    except Exception:
+                        continue
+                if not clicked_inline:
+                    self._on_cancel_inline_inputs()
             if event.button == 3:
                 self._show_context_menu(event)
                 return True
@@ -3907,6 +3923,16 @@ def main() -> int:
         def _has_open_inline_input(self) -> bool:
             return bool(self._show_add_entry or self._show_hw_entry or self._editing_task_id is not None)
 
+        def _has_active_inline_popup(self) -> bool:
+            for gw in self._inline_group_widgets:
+                if isinstance(gw, Gtk.ComboBox):
+                    try:
+                        if bool(gw.get_property("popup-shown")):
+                            return True
+                    except Exception:
+                        pass
+            return False
+
         def _on_cancel_inline_inputs(self, *_args: Any) -> bool:
             if not self._has_open_inline_input():
                 return False
@@ -3930,6 +3956,8 @@ def main() -> int:
             def _check_focus_lost() -> bool:
                 if not self._has_open_inline_input():
                     return False
+                if self._has_active_inline_popup():
+                    return False
                 if not self.is_active():
                     self._on_cancel_inline_inputs()
                     return False
@@ -3952,6 +3980,17 @@ def main() -> int:
                     entry.grab_focus()
                     entry.set_position(-1)
                 return False
+
+            def _on_popup_toggled(combo: Gtk.ComboBox, _pspec: Any) -> None:
+                try:
+                    if not bool(combo.get_property("popup-shown")):
+                        GLib.idle_add(_grab_end)
+                except Exception:
+                    pass
+
+            for gw in group_widgets:
+                if isinstance(gw, Gtk.ComboBox):
+                    gw.connect("notify::popup-shown", _on_popup_toggled)
 
             entry.connect("key-press-event", _on_key)
             entry.connect("focus-out-event", _on_focus_out)

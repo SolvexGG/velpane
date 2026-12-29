@@ -17,6 +17,7 @@ import socket
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from datetime import date
 from typing import Any
@@ -996,7 +997,7 @@ def main() -> int:
             self._tomorrow_expanded: bool = True
             self._backlog_expanded: bool = True
             self._projects_expanded: bool = True
-            self._rank_badge_win: Any = None
+            self._roast_busy: bool = False
             self._agenda_last_day: str = date.today().isoformat()
             self._show_hw_entry: bool = False
             self._hw_replace_id: int | None = None
@@ -1433,7 +1434,6 @@ def main() -> int:
             if not new_cfg.get("widget_enabled", True):
                 Gtk.main_quit()
                 return False
-            self._sync_rank_badge()
 
             prev_collapsed = self._collapsed
             self._collapsed = bool(new_cfg.get("layout", {}).get("collapsed", False))
@@ -2303,12 +2303,27 @@ def main() -> int:
             self.collapse_tab_btn.set_label(">" if is_left else "<")
 
             enabled = list(self.config.get("enabled_modules", ["weather", "news", "hardware", "agenda"]))
-            available_sections = list(enabled) + ["agent"]
+            available_sections = list(enabled)
+            if bool(self.config.get("roast_agent", {}).get("enabled", False)) and "roast" not in available_sections:
+                if "agenda" in available_sections:
+                    available_sections.insert(available_sections.index("agenda") + 1, "roast")
+                else:
+                    available_sections.append("roast")
+            available_sections.append("agent")
             saved_order = [str(s) for s in self.config.get("layout", {}).get("section_order", [])]
             render_order = [s for s in saved_order if s in available_sections] + [
                 s for s in available_sections if s not in saved_order
             ]
             self.content_box.pack_start(self._build_update_header_strip(), False, False, 2)
+            rank_cfg = self.config.get("rank", {})
+            if bool(rank_cfg.get("enabled", False)) and bool(rank_cfg.get("show_corner_badge", True)):
+                try:
+                    from .rank_badge import create_inline_rank_widget
+
+                    rank_bar = create_inline_rank_widget(paths, self.config)
+                    self.content_box.pack_start(rank_bar, False, False, 2)
+                except Exception:
+                    pass
             self._sections_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
             self.content_box.pack_start(self._sections_container, False, False, 0)
 
@@ -2361,7 +2376,7 @@ def main() -> int:
 
             top_actions_used = False
 
-            known_mods = {"weather", "news", "aa_index", "hardware", "sysmon", "agenda", "agent"}
+            known_mods = {"weather", "news", "aa_index", "hardware", "sysmon", "agenda", "roast", "agent"}
             for mod_name in render_order:
                 if mod_name not in known_mods and mod_name not in snap.get("plugins", {}):
                     continue
@@ -2872,6 +2887,101 @@ def main() -> int:
 
                     ag_body.pack_start(ag_sc, False, False, 1)
                     add_section("agenda", ag_hdr, ag_body)
+
+                elif mod_name == "roast":
+                    from .modules.roast_agent import evaluate_active_challenge, format_time_remaining
+
+                    rst = evaluate_active_challenge(paths, self.config, use_ai_on_fail=False)
+                    r_status = str(rst.get("status", "idle"))
+                    if self._roast_busy:
+                        r_meta = "Cooking roast…"
+                    elif r_status == "active":
+                        r_meta = format_time_remaining(float(rst.get("deadline_epoch", 0.0)))
+                    elif r_status == "won":
+                        r_meta = f"CLEARED ✓ · W:{rst.get('wins', 0)}"
+                    elif r_status == "failed":
+                        r_meta = f"FAILED · L:{rst.get('losses', 0)}"
+                    else:
+                        r_meta = str(self.config.get("roast_agent", {}).get("intensity", "savage")).title()
+
+                    roast_go_btn = Gtk.Button(label="🔥")
+                    roast_go_btn.set_tooltip_text("Generate AI Roast & 1-Day Challenge")
+                    roast_go_btn.set_sensitive(not self._roast_busy)
+                    roast_go_btn.get_style_context().add_class("icon-btn")
+                    roast_go_btn.connect("clicked", self._on_inline_roast_generate)
+
+                    roast_chk_btn = Gtk.Button(label="✓")
+                    roast_chk_btn.set_tooltip_text("Verify 1-Day Challenge Progress")
+                    roast_chk_btn.set_sensitive(not self._roast_busy)
+                    roast_chk_btn.get_style_context().add_class("icon-btn")
+                    roast_chk_btn.connect("clicked", self._on_inline_roast_verify)
+
+                    r_actions = [roast_go_btn, roast_chk_btn] + (actions_here or [])
+                    r_hdr = self._make_header("AI ROAST", r_meta, r_actions, section_key="roast")
+
+                    r_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                    msg_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+                    msg_box.get_style_context().add_class("news-card")
+
+                    if self._roast_busy:
+                        roast_text = "Analyzing your Backlog, Today & Tomorrow tasks… cooking your roast."
+                        taunt_text = ""
+                    elif r_status == "failed":
+                        roast_text = str(rst.get("failure_roast") or rst.get("roast") or "You failed the 1-day challenge.")
+                        taunt_text = "FAILED (-40 RP) — Hit 🔥 to start your Redemption Challenge."
+                    elif r_status == "won":
+                        roast_text = "Respect. You cleared every challenged task before the 24h buzzer."
+                        taunt_text = f"CHALLENGE WON (+50 RP) · Streak: {rst.get('challenge_streak', 1)}"
+                    elif r_status == "active":
+                        roast_text = str(rst.get("roast") or "")
+                        taunt_text = str(rst.get("taunt") or "")
+                    else:
+                        roast_text = str(rst.get("roast") or "Ready to inspect your Backlog, Today & Tomorrow tasks.")
+                        taunt_text = "Click 🔥 Roast Me below to get roasted and lock in a 24h challenge."
+
+                    r_lbl = Gtk.Label(label=roast_text)
+                    r_lbl.set_line_wrap(True)
+                    r_lbl.set_xalign(0.0)
+                    r_lbl.get_style_context().add_class("item-text")
+                    msg_box.pack_start(r_lbl, False, False, 0)
+
+                    if taunt_text:
+                        t_lbl = Gtk.Label(label=taunt_text)
+                        t_lbl.set_line_wrap(True)
+                        t_lbl.set_xalign(0.0)
+                        t_lbl.get_style_context().add_class("item-muted")
+                        msg_box.pack_start(t_lbl, False, False, 0)
+                    r_body.pack_start(msg_box, False, False, 2)
+
+                    targets = rst.get("target_tasks", [])
+                    if targets:
+                        hl = Gtk.Label(label=str(rst.get("challenge_headline") or "1-DAY CHALLENGE"))
+                        hl.set_xalign(0.0)
+                        hl.get_style_context().add_class("backlog-hdr")
+                        r_body.pack_start(hl, False, False, 0)
+                        for item in targets:
+                            tid = int(item.get("id", 0))
+                            bkt = str(item.get("bucket", "today"))
+                            chk = Gtk.CheckButton(label=f"[{bkt.upper()}] {item.get('title', '')}")
+                            is_d = bool(item.get("completed", False))
+                            chk.set_active(is_d)
+                            chk.get_style_context().add_class("task-done" if is_d else "task-check")
+                            self._configure_wrap_check(chk)
+                            chk.connect("toggled", self._on_inline_roast_task_toggled, tid, bkt)
+                            r_body.pack_start(chk, False, False, 1)
+
+                    cta_lbl = (
+                        "Cooking roast…"
+                        if self._roast_busy
+                        else ("🔥 Redemption Challenge" if r_status == "failed" else "🔥 Roast Me & Challenge")
+                    )
+                    cta_btn = Gtk.Button(label=cta_lbl)
+                    cta_btn.set_sensitive(not self._roast_busy)
+                    cta_btn.get_style_context().add_class("agenda-bucket-pill")
+                    cta_btn.connect("clicked", self._on_inline_roast_generate)
+                    r_body.pack_start(cta_btn, False, False, 2)
+
+                    add_section("roast", r_hdr, r_body)
 
                 elif mod_name in snap.get("plugins", {}):
                     p_card = snap["plugins"][mod_name]
@@ -3895,30 +4005,63 @@ def main() -> int:
                 play_event_sound(paths, self.config, "add")
                 _spawn_bin("dashboard-update", "--render-only")
 
-        def _sync_rank_badge(self) -> None:
-            rank_cfg = self.config.get("rank", {})
-            want = bool(rank_cfg.get("enabled", False)) and bool(rank_cfg.get("show_corner_badge", True))
-            if want:
-                if self._rank_badge_win is None:
-                    try:
-                        from .rank_badge import create_rank_badge_window
+        def _on_inline_roast_generate(self, *_args: Any) -> None:
+            if self._roast_busy:
+                return
+            self._roast_busy = True
+            self._load_and_render(animate=False, play_sound=False)
 
-                        self._rank_badge_win = create_rank_badge_window(paths, self.config)
-                        self._rank_badge_win.show_all()
-                    except Exception:
-                        self._rank_badge_win = None
-                else:
-                    try:
-                        self._rank_badge_win.refresh(self.config)
-                    except Exception:
-                        pass
-            else:
-                if self._rank_badge_win is not None:
-                    try:
-                        self._rank_badge_win.destroy()
-                    except Exception:
-                        pass
-                    self._rank_badge_win = None
+            def _worker() -> None:
+                try:
+                    from .modules.roast_agent import generate_roast_and_challenge
+
+                    generate_roast_and_challenge(paths, self.config, use_ai=True)
+                except Exception:
+                    pass
+                GLib.idle_add(self._on_inline_roast_done)
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        def _on_inline_roast_verify(self, *_args: Any) -> None:
+            if self._roast_busy:
+                return
+            self._roast_busy = True
+            self._load_and_render(animate=False, play_sound=False)
+
+            def _worker() -> None:
+                try:
+                    from .modules.roast_agent import evaluate_active_challenge
+
+                    evaluate_active_challenge(paths, self.config, use_ai_on_fail=True)
+                except Exception:
+                    pass
+                GLib.idle_add(self._on_inline_roast_done)
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        def _on_inline_roast_done(self) -> bool:
+            self._roast_busy = False
+            self._load_and_render(animate=False, play_sound=False)
+            return False
+
+        def _on_inline_roast_task_toggled(self, btn: Gtk.CheckButton, task_id: int, bucket: str) -> None:
+            carry = bool(self.config.get("agenda", {}).get("carry_over_unfinished", True))
+            toggle_task(paths, task_id, carry_over_unfinished=carry)
+            if bool(self.config.get("rank", {}).get("enabled", False)):
+                try:
+                    from .modules.task_rank import record_task_completion
+
+                    record_task_completion(paths, task_id, bucket=bucket, completed=btn.get_active())
+                except Exception:
+                    pass
+            try:
+                from .modules.roast_agent import evaluate_active_challenge
+
+                evaluate_active_challenge(paths, self.config, use_ai_on_fail=False)
+            except Exception:
+                pass
+            play_event_sound(paths, self.config, "check")
+            self._trigger_agenda_refresh()
 
         def _on_task_toggled(self, btn: Gtk.CheckButton, task_id: int) -> None:
             carry = bool(self.config.get("agenda", {}).get("carry_over_unfinished", True))
@@ -3941,7 +4084,6 @@ def main() -> int:
                     record_task_completion(paths, task_id, bucket=bucket, completed=btn.get_active())
                 except Exception:
                     pass
-                self._sync_rank_badge()
             play_event_sound(paths, self.config, "check")
             _spawn_bin("dashboard-update", "--render-only")
 
@@ -3952,7 +4094,6 @@ def main() -> int:
 
     win = DashboardWidget()
     win.show_all()
-    win._sync_rank_badge()
     win._sync_collapsed_visibility(animate=False)
     Gtk.main()
     return 0

@@ -1246,7 +1246,7 @@ def main() -> int:
             roast_sw.set_active(bool(roast_cfg.get("enabled", False)))
             roast_sw.set_halign(Gtk.Align.START)
             roast_sw.connect("notify::active", self._on_roast_switch, "enabled")
-            self._row(r_grid, 0, "Enable AI Roast & 1-Day Challenge Window", roast_sw)
+            self._row(r_grid, 0, "Enable AI Roast & Challenge Box (in Velpane)", roast_sw)
 
             int_combo = Gtk.ComboBoxText()
             for iid, ilbl in [("playful", "Playful"), ("savage", "Savage"), ("brutal", "Brutal")]:
@@ -1266,12 +1266,11 @@ def main() -> int:
             badge_sw.set_active(bool(rank_cfg.get("show_corner_badge", True)))
             badge_sw.set_halign(Gtk.Align.START)
             badge_sw.connect("notify::active", self._on_rank_switch, "show_corner_badge")
-            self._row(r_grid, 3, "Show Top-Right Screen Rank Badge", badge_sw)
+            self._row(r_grid, 3, "Show Top-Right Rank Badge (in Velpane)", badge_sw)
 
-            open_roast_btn = Gtk.Button(label="Open AI Roast & Challenge Window")
-            open_roast_btn.get_style_context().add_class("btn-primary")
+            open_roast_btn = Gtk.Button(label="Pop Out Roast Window (Optional)")
             open_roast_btn.connect("clicked", self._on_launch_roast_window)
-            self._row(r_grid, 4, "Quick Launch", open_roast_btn)
+            self._row(r_grid, 4, "Standalone View", open_roast_btn)
 
             box.pack_start(roast_card, False, False, 4)
 

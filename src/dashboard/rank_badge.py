@@ -24,7 +24,7 @@ def create_inline_rank_widget(paths: AppPaths, config: dict[str, Any]) -> Any:
 
     snap = build_rank_snapshot(paths)
     da = Gtk.DrawingArea()
-    da.set_size_request(210, 44)
+    da.set_size_request(210, 36)
     da.set_hexpand(True)
     da.set_tooltip_text(
         f"Tactical Rank: {snap['label']} ({snap['rp']} RP) · "
@@ -42,10 +42,10 @@ def create_inline_rank_widget(paths: AppPaths, config: dict[str, Any]) -> Any:
 
         # Right-aligned pill occupying up to 216px in the top-right corner of the main window
         pill_w = min(w - 2.0, 216.0)
-        pill_h = min(h - 2.0, 40.0)
+        pill_h = min(h - 2.0, 34.0)
         rx = w - pill_w - 1.0
         ry = (h - pill_h) / 2.0
-        rad = 10.0
+        rad = 9.0
 
         cr.new_sub_path()
         cr.arc(rx + pill_w - rad, ry + rad, rad, -0.5 * math.pi, 0.0)
@@ -110,9 +110,9 @@ def create_inline_rank_widget(paths: AppPaths, config: dict[str, Any]) -> Any:
 
         # Slim RP progress bar
         bar_x = tx
-        bar_y = ry + 26.0
+        bar_y = ry + 23.0
         bar_w = max(20.0, (rx + pill_w - 9.0) - bar_x)
-        bar_h = 4.5
+        bar_h = 4.0
         cr.set_source_rgba(1.0, 1.0, 1.0, 0.14)
         cr.rectangle(bar_x, bar_y, bar_w, bar_h)
         cr.fill()

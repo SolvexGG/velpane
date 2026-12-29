@@ -998,6 +998,8 @@ def main() -> int:
             self._backlog_expanded: bool = True
             self._projects_expanded: bool = True
             self._roast_busy: bool = False
+            self._sections_scroll: Gtk.ScrolledWindow | None = None
+            self._saved_scroll_y: float = 0.0
             self._agenda_last_day: str = date.today().isoformat()
             self._show_hw_entry: bool = False
             self._hw_replace_id: int | None = None
@@ -2022,16 +2024,11 @@ def main() -> int:
                 cr.restore()
             return False
 
-        def _make_scroll_box(self, max_height: int) -> tuple[Gtk.ScrolledWindow, Gtk.Box]:
-            sc = Gtk.ScrolledWindow()
-            sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-            sc.set_overlay_scrolling(True)
-            sc.set_shadow_type(Gtk.ShadowType.NONE)
-            sc.set_propagate_natural_height(True)
-            sc.set_max_content_height(max_height)
-            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-            sc.add(inner)
-            return sc, inner
+        def _make_scroll_box(self, max_height: int) -> tuple[Gtk.Widget, Gtk.Box]:
+            # Master widget body now scrolls smoothly via self._sections_scroll,
+            # so inner sections expand naturally with full breathing room and zero nested scroll traps.
+            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+            return inner, inner
 
         def _make_divider(self) -> Gtk.Box:
             div = Gtk.Box()
@@ -2109,10 +2106,14 @@ def main() -> int:
                 self.resize(36, 1)
             else:
                 w = int(self.config.get("layout", {}).get("width", 340)) + 2 * self._bloom_margin
-                _min_h, nat_h = self.root_box.get_preferred_height_for_width(w)
                 _, _, _, work_h = self._get_workarea()
                 vis_my = max(0, int(self.config.get("layout", {}).get("margin_y", 16)))
                 max_win_h = max(160, min(work_h, work_h - 2 * vis_my + 2 * self._bloom_margin))
+                if self._sections_scroll is not None:
+                    # Leave clean room for header/rank/footer chrome + bloom padding so nothing clips
+                    chrome_reserve = 2 * self._bloom_margin + 96
+                    self._sections_scroll.set_max_content_height(max(120, max_win_h - chrome_reserve))
+                _min_h, nat_h = self.root_box.get_preferred_height_for_width(w)
                 self.resize(w, max(1, min(nat_h, max_win_h)))
             GLib.idle_add(self._reposition)
             return False
@@ -2280,6 +2281,13 @@ def main() -> int:
             return True
 
         def _load_and_render(self, animate: bool = False, play_sound: bool = False) -> None:
+            if self._sections_scroll is not None:
+                try:
+                    vadj = self._sections_scroll.get_vadjustment()
+                    if vadj is not None:
+                        self._saved_scroll_y = float(vadj.get_value())
+                except Exception:
+                    pass
             snap = read_json_safe(paths.runtime_snapshot_file, {})
             if not snap:
                 _spawn_bin('dashboard-update', '--render-only')
@@ -2324,8 +2332,24 @@ def main() -> int:
                     self.content_box.pack_start(rank_bar, False, False, 2)
                 except Exception:
                     pass
-            self._sections_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-            self.content_box.pack_start(self._sections_container, False, False, 0)
+            self._sections_scroll = Gtk.ScrolledWindow()
+            self._sections_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            self._sections_scroll.set_overlay_scrolling(True)
+            self._sections_scroll.set_shadow_type(Gtk.ShadowType.NONE)
+            self._sections_scroll.set_propagate_natural_height(True)
+            self._sections_scroll.set_vexpand(True)
+            self._sections_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self._sections_scroll.add(self._sections_container)
+            self.content_box.pack_start(self._sections_scroll, True, True, 0)
+            saved_y = self._saved_scroll_y
+            if saved_y > 0:
+                def _restore_scroll(val: float = saved_y) -> bool:
+                    if self._sections_scroll is not None:
+                        vadj = self._sections_scroll.get_vadjustment()
+                        if vadj is not None:
+                            vadj.set_value(min(val, max(0.0, vadj.get_upper() - vadj.get_page_size())))
+                    return False
+                GLib.idle_add(_restore_scroll)
 
             # Global header controls (Collapse < / >, Refresh, Settings gear)
             collapse_icon = "<" if is_left else ">"

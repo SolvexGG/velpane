@@ -1113,8 +1113,46 @@ class MediaBackdropEngine:
 # 7. Per-Section CSS Generator
 # ---------------------------------------------------------------------------
 
+def _safe_section_float(val: Any, default: float) -> float:
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_section_int(val: Any, default: int) -> int:
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        try:
+            return int(float(val))
+        except (TypeError, ValueError):
+            return default
+
+
+def _clean_css_hex(val: Any, fallback: str) -> str:
+    """Return a safe ``#RRGGBB`` string for CSS interpolation, else *fallback*.
+
+    Section colors are typed into free-text entries in Settings, so intermediate
+    strings like ``"#"`` or ``"#12"`` (and any hand-edited config values) must
+    never reach the CSS text verbatim.
+    """
+    s = str(val or "").strip()
+    if s and not s.startswith("#") and len(s) == 6:
+        s = "#" + s
+    if len(s) == 7 and s.startswith("#"):
+        try:
+            int(s[1:], 16)
+            return s.upper()
+        except ValueError:
+            pass
+    return fallback
+
+
 def build_section_override_css(config: dict[str, Any]) -> str:
     """Generate GTK3-valid CSS overrides for each section with custom styling enabled."""
+    if not isinstance(config, dict):
+        return ""
     cust = config.get("customization", {})
     if not isinstance(cust, dict):
         return ""
@@ -1127,16 +1165,16 @@ def build_section_override_css(config: dict[str, Any]) -> str:
         st = sec_styles.get(key)
         if not isinstance(st, dict) or not bool(st.get("enabled", False)):
             continue
-        bg_hex = str(st.get("bg_color", "#0F131C"))
-        bg_op = max(0.0, min(1.0, float(st.get("bg_opacity", 0.45))))
+        bg_hex = _clean_css_hex(st.get("bg_color"), "#0F131C")
+        bg_op = max(0.0, min(1.0, _safe_section_float(st.get("bg_opacity"), 0.45)))
         br, bg, bb = _hex_to_rgb01(bg_hex, fallback=(0.06, 0.07, 0.11))
-        border_hex = str(st.get("border_color", "#38BDF8"))
-        border_w = max(0.0, min(4.0, float(st.get("border_width", 1.0))))
-        radius = max(0, min(24, int(st.get("corner_radius", 10))))
-        pad_px = max(0, min(24, int(st.get("padding", 8))))
-        accent_hex = str(st.get("accent_color", "#38BDF8"))
-        text_hex = str(st.get("text_color", "#E2E8F0"))
-        font_scale = max(0.75, min(1.5, float(st.get("font_scale", 1.0))))
+        border_hex = _clean_css_hex(st.get("border_color"), "#38BDF8")
+        border_w = max(0.0, min(4.0, _safe_section_float(st.get("border_width"), 1.0)))
+        radius = max(0, min(24, _safe_section_int(st.get("corner_radius"), 10)))
+        pad_px = max(0, min(24, _safe_section_int(st.get("padding"), 8)))
+        accent_hex = _clean_css_hex(st.get("accent_color"), "#38BDF8")
+        text_hex = _clean_css_hex(st.get("text_color"), "#E2E8F0")
+        font_scale = max(0.75, min(1.5, _safe_section_float(st.get("font_scale"), 1.0)))
         base_fs = round(11.0 * font_scale, 1)
 
         cls = f".sec-card-{key}"

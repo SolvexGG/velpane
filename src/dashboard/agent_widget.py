@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from .agent_backend import (
@@ -206,6 +207,7 @@ def main(argv: list[str] | None = None) -> int:
                 self.set_visual(vis)
 
             self.active_cli = args.cli
+            self._spawn_gen: int = 0
             self.config = config
             self.collapsed = False
             self.parent_collapsed = bool(config.get("layout", {}).get("collapsed", False))
@@ -341,16 +343,24 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     ctx.remove_class("agent-btn-active")
 
-        def _boot_and_spawn(self) -> None:
+        def _boot_and_spawn(self, gen: int | None = None) -> None:
+            if gen is None:
+                gen = self._spawn_gen
             profile = resolve_cli_profile(self.config, self.active_cli)
+            if gen != self._spawn_gen:
+                return
             if profile.get("needs_omniroute", False):
                 GLib.idle_add(self.status_lbl.set_text, f"Starting OmniRoute (port 20128) for {profile['name']}…")
                 ok, msg = start_omniroute_if_needed(paths)
-                GLib.idle_add(self._spawn_shell_agent, profile, ok, msg)
+                if gen != self._spawn_gen:
+                    return
+                GLib.idle_add(self._spawn_shell_agent, profile, ok, msg, gen)
             else:
-                GLib.idle_add(self._spawn_shell_agent, profile, None, "Direct")
+                GLib.idle_add(self._spawn_shell_agent, profile, None, "Direct", gen)
 
-        def _spawn_shell_agent(self, profile: dict[str, Any], omni_ok: bool | None, msg: str) -> bool:
+        def _spawn_shell_agent(self, profile: dict[str, Any], omni_ok: bool | None, msg: str, gen: int | None = None) -> bool:
+            if gen is not None and gen != self._spawn_gen:
+                return False
             if profile.get("needs_omniroute", False):
                 omni_txt = "OmniRoute: Ready (20128)" if omni_ok else f"OmniRoute: {msg}"
             else:
@@ -393,7 +403,8 @@ def main(argv: list[str] | None = None) -> int:
                 return
             self.active_cli = cli_name
             self._update_cli_buttons()
-            threading.Thread(target=self._boot_and_spawn, daemon=True).start()
+            self._spawn_gen += 1
+            threading.Thread(target=self._boot_and_spawn, args=(self._spawn_gen,), daemon=True).start()
 
         def _get_workarea(self) -> tuple[int, int, int, int]:
             display = Gdk.Display.get_default()
@@ -508,13 +519,19 @@ def main(argv: list[str] | None = None) -> int:
                     self.show()
                     self._sync_visibility(animate=True)
             elif not self.parent_collapsed:
-                self._position_beside_main()
+                if not self.get_visible():
+                    # Was hidden by widget_enabled=False; show again when re-enabled
+                    self.show()
+                    self._sync_visibility(animate=True)
+                else:
+                    self._position_beside_main()
             return False
 
         def _start_anim(self, *, fade_out: bool = False) -> None:
             eff = self.config.get("effects", {})
             if not eff.get("agent_animations", True):
                 self._anim_progress = 1.0
+                self.shell_box.set_opacity(1.0)
                 if fade_out:
                     self.hide()
                 self.queue_draw()
@@ -559,7 +576,7 @@ def main(argv: list[str] | None = None) -> int:
             return True
 
         def _sync_visibility(self, *, animate: bool = False) -> None:
-            if self.parent_collapsed:
+            if self.parent_collapsed or not self.config.get("widget_enabled", True):
                 self.hide()
                 return
             if self.collapsed:

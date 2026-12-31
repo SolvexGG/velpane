@@ -24,7 +24,7 @@ from typing import Any
 
 from pathlib import Path
 from .agent_backend import get_configured_clis
-from .themes import get_aura_stops
+from .themes import derive_surface_colors, get_aura_stops
 from .config import AppPaths, hex_to_rgb, load_config, read_json_safe, save_config, write_json_atomic
 from .easing import evaluate_easing, snap_position
 from .fx_engine import (
@@ -52,14 +52,38 @@ from .modules.sysmon import LiveSystemSampler
 from .sound import play_event_sound
 
 
+def _safe_float(val: Any, default: float) -> float:
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_int(val: Any, default: int) -> int:
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        try:
+            return int(float(val))
+        except (TypeError, ValueError):
+            return default
+
+
 def _build_css(config: dict[str, Any]) -> bytes:
     theme = config.get("theme", {})
+    if not isinstance(theme, dict):
+        theme = {}
     layout = config.get("layout", {})
-    accent1 = str(theme.get("accent_primary", "#38BDF8"))
-    accent2 = str(theme.get("accent_secondary", "#A855F7"))
-    text_col = str(theme.get("text_color", "#E2E8F0"))
-    scale = max(0.8, min(1.4, float(theme.get("font_scale", 1.0))))
-    pad = max(8, min(28, int(layout.get("padding", 16))))
+    if not isinstance(layout, dict):
+        layout = {}
+    # derive_surface_colors cleans every hex to a safe #RRGGBB value, so a
+    # hand-edited or imported config can never inject broken CSS here.
+    _surfaces = derive_surface_colors(theme)
+    accent1 = str(_surfaces.get("accent1", "#38BDF8"))
+    accent2 = str(_surfaces.get("accent2", "#A855F7"))
+    text_col = str(_surfaces.get("text", "#E2E8F0"))
+    scale = max(0.8, min(1.4, _safe_float(theme.get("font_scale", 1.0), 1.0)))
+    pad = max(8, min(28, _safe_int(layout.get("padding", 16), 16)))
 
     def fs(px: float) -> str:
         return f"{px * scale:.1f}px"
@@ -374,6 +398,14 @@ def _build_css(config: dict[str, Any]) -> bytes:
         color: #64748B;
     }}
     """
+    # Per-section overrides from Settings -> FX Studio -> Sections were
+    # generated but never loaded; append them so sec-card-* classes apply.
+    try:
+        _overrides = build_section_override_css(config)
+    except Exception:
+        _overrides = ""
+    if _overrides:
+        css = f"{css}\n{_overrides}"
     return css.encode("utf-8")
 
 
@@ -439,12 +471,18 @@ def _prism_color_at(t: float) -> tuple[float, float, float]:
 def build_draw_cache(config: dict[str, Any]) -> dict[str, Any]:
     """Pre-compute Cairo RGB tuples and numeric style params once per config change (zero per-frame parsing)."""
     theme = config.get("theme", {})
+    if not isinstance(theme, dict):
+        theme = {}
     effects = config.get("effects", {})
+    if not isinstance(effects, dict):
+        effects = {}
     layout = config.get("layout", {})
+    if not isinstance(layout, dict):
+        layout = {}
     return {
-        "radius": float(theme.get("corner_radius", 16)),
-        "opacity": float(theme.get("opacity", 0.86)),
-        "border_w": float(theme.get("border_width", 1.2)),
+        "radius": _safe_float(theme.get("corner_radius", 16), 16.0),
+        "opacity": _safe_float(theme.get("opacity", 0.86), 0.86),
+        "border_w": _safe_float(theme.get("border_width", 1.2), 1.2),
         "bg_rgb": hex_to_rgb(str(theme.get("bg_color", "#0F131C"))),
         "a1_rgb": hex_to_rgb(str(theme.get("accent_primary", "#38BDF8"))),
         "a2_rgb": hex_to_rgb(str(theme.get("accent_secondary", "#A855F7"))),
@@ -458,7 +496,7 @@ def build_draw_cache(config: dict[str, Any]) -> dict[str, Any]:
         "unlocked_drag": bool(layout.get("unlocked_drag", False)),
         "easing": str(effects.get("easing", "s_curve")),
         "anim_style": str(effects.get("anim_style", "fade_slide")),
-        "animate_ms": max(120, int(effects.get("animate_ms", 450))),
+        "animate_ms": max(120, _safe_int(effects.get("animate_ms", 450), 450)),
     }
 
 
@@ -988,6 +1026,7 @@ def main() -> int:
             self._anim_timer_id: int | None = None
             self._last_epoch: float = -1.0
             self._last_snap_mtime: float = 0.0
+            self._pending_snapshot_reload: bool = False
             self._last_auto_upd_mono: float = 0.0
             self._show_add_entry: bool = False
             self._add_task_bucket: str = "today"
@@ -1380,6 +1419,12 @@ def main() -> int:
                     self._reload_snapshot_if_new()
             except OSError:
                 pass
+            # Apply a snapshot/config reload deferred while an inline entry was open
+            if getattr(self, "_pending_snapshot_reload", False) and not self._has_open_inline_input():
+                self._reload_snapshot_if_new()
+                if self._pending_snapshot_reload and not self._has_open_inline_input():
+                    # Deferred for a structural config change, not a new snapshot
+                    self._load_and_render(animate=False, play_sound=False)
             cur_day = date.today().isoformat()
             if cur_day != self._agenda_last_day:
                 self._agenda_last_day = cur_day
@@ -1463,7 +1508,12 @@ def main() -> int:
                 or prev_cfg.get("aa_index") != new_cfg.get("aa_index")
             )
             if structural_change:
-                self._load_and_render(animate=False, play_sound=False)
+                if self._has_open_inline_input():
+                    # Never rebuild while the user is typing in an inline entry;
+                    # the 30s poll (or inline submit/cancel render) applies it.
+                    self._pending_snapshot_reload = True
+                else:
+                    self._load_and_render(animate=False, play_sound=False)
 
             if prev_collapsed != self._collapsed or structural_change:
                 self._sync_collapsed_visibility(animate=False)
@@ -1474,8 +1524,12 @@ def main() -> int:
 
         def _reload_snapshot_if_new(self, animate: bool | None = None, play_sound: bool | None = None) -> bool:
             snap = read_json_safe(paths.runtime_snapshot_file, {})
-            epoch = float(snap.get("updated_epoch", 0.0))
+            epoch = float(snap.get("updated_epoch", 0.0) or 0.0)
             if epoch != self._last_epoch:
+                if self._has_open_inline_input():
+                    # A background update must not destroy the entry being typed in.
+                    self._pending_snapshot_reload = True
+                    return False
                 self._set_refresh_busy(False)
                 do_anim = (not self._collapsed) if animate is None else animate
                 do_snd = (not self._collapsed) if play_sound is None else play_sound
@@ -1792,7 +1846,10 @@ def main() -> int:
 
             fx_transform_active = (
                 not self._collapsed
-                and (bool(t3d_cfg.get("enabled", False)) or self._fx_jelly.is_active())
+                and (
+                    bool(t3d_cfg.get("enabled", False))
+                    or (bool(jelly_cfg.get("enabled", False)) and self._fx_jelly.is_active())
+                )
             )
             if fx_transform_active:
                 cr.save()
@@ -2299,6 +2356,7 @@ def main() -> int:
             return True
 
         def _load_and_render(self, animate: bool = False, play_sound: bool = False) -> None:
+            self._pending_snapshot_reload = False
             if self._sections_scroll is not None:
                 try:
                     vadj = self._sections_scroll.get_vadjustment()
@@ -2866,6 +2924,7 @@ def main() -> int:
                         tooltip: str,
                         extra_cls: str | None = None,
                         show_age: bool = False,
+                        _ag_box: Any = ag_box,
                     ) -> None:
                         sub_hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
                         arrow = "▾" if expanded else "▸"
@@ -2885,7 +2944,7 @@ def main() -> int:
 
                         sub_hdr_row.pack_start(s_hdr, True, True, 0)
                         sub_hdr_row.pack_end(sub_add, False, False, 0)
-                        ag_box.pack_start(sub_hdr_row, False, False, 1)
+                        _ag_box.pack_start(sub_hdr_row, False, False, 1)
 
                         sub_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
                         if not tasks_list:
@@ -2898,7 +2957,7 @@ def main() -> int:
                                 sub_body.pack_start(_render_task_row(task, show_age=show_age), False, False, 1)
                         self._set_collapsible_visible(sub_body, expanded)
                         s_hdr.connect("clicked", self._on_toggle_agenda_sub, sub_key, label_prefix, sub_body, len(tasks_list))
-                        ag_box.pack_start(sub_body, False, False, 0)
+                        _ag_box.pack_start(sub_body, False, False, 0)
 
                     _add_agenda_sub(
                         "today",

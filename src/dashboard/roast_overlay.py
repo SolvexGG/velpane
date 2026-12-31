@@ -6,9 +6,7 @@ when `roast_agent.enabled` is True). Zero background RAM when closed.
 
 from __future__ import annotations
 
-import os
 import subprocess
-import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -247,10 +245,10 @@ def main() -> int:
             self._run_async(lambda: generate_roast_and_challenge(paths, cfg, use_ai=True))
 
         def _on_check_progress(self, *_args: Any) -> None:
+            # evaluate with use_ai_on_fail=True can make a slow AI call; keep it
+            # off the UI thread like every other roast action.
             cfg = load_config(paths)
-            self._state = evaluate_active_challenge(paths, cfg, use_ai_on_fail=True)
-            self._render_state()
-            self._trigger_widget_refresh()
+            self._run_async(lambda: evaluate_active_challenge(paths, cfg, use_ai_on_fail=True))
 
         def _on_toggle_challenged_task(self, chk: Gtk.CheckButton, task_id: int, bucket: str) -> None:
             cfg = load_config(paths)

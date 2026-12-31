@@ -423,6 +423,7 @@ def main(argv: list[str] | None = None) -> int:
             self._vault_dirs: list[str] = list(vault_dirs)
             self._active_vault: str = active_vault
             self._committed_stem: str = datetime.now().strftime("%Y-%m-%d")
+            self._loaded_text: str = ""
             self._editing_existing: bool = False
             self._renaming: bool = False
             self._magnetic_snap: bool = magnetic_snap
@@ -756,8 +757,19 @@ def main(argv: list[str] | None = None) -> int:
             menu.show_all()
             menu.popup_at_widget(btn, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST, None)
 
+        def _has_unsaved_changes(self) -> bool:
+            buf = self.text_view.get_buffer()
+            text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), True)
+            return bool(text.strip()) and text != self._loaded_text
+
         def _switch_to_today(self, today_stem: str) -> None:
+            if self._has_unsaved_changes():
+                self.err_lbl.set_text("Unsaved changes — press Enter to save before switching files.")
+                self.err_lbl.show()
+                self.text_view.grab_focus()
+                return
             self._committed_stem = today_stem
+            self._loaded_text = ""
             self._editing_existing = False
             self.text_view.get_buffer().set_text("")
             self.err_lbl.hide()
@@ -765,12 +777,18 @@ def main(argv: list[str] | None = None) -> int:
             self.text_view.grab_focus()
 
         def _open_existing_file(self, stem: str) -> None:
+            if self._has_unsaved_changes():
+                self.err_lbl.set_text("Unsaved changes — press Enter to save before switching files.")
+                self.err_lbl.show()
+                self.text_view.grab_focus()
+                return
             ok, content, err = read_diary_file(self._active_vault, stem)
             if not ok:
                 self.err_lbl.set_text(err)
                 self.err_lbl.show()
                 return
             self._committed_stem = stem
+            self._loaded_text = content
             self._editing_existing = True
             buf = self.text_view.get_buffer()
             buf.set_text(content)
@@ -964,6 +982,9 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     if not self._editing_existing:
                         buf.set_text("")
+                        self._loaded_text = ""
+                    else:
+                        self._loaded_text = raw
                     self._flash_status(f"Saved {self._committed_stem}.md ✓ {datetime.now().strftime('%H:%M')}")
                     self.text_view.grab_focus()
             else:

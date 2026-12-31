@@ -6,6 +6,7 @@ All changes apply live to the desktop widget via atomic config.json updates.
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import time
@@ -2074,6 +2075,7 @@ def main() -> int:
                     check=True,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
+                    timeout=10,
                 )
                 btn.set_label("Shortcut Bound ✓")
             except (OSError, subprocess.SubprocessError):

@@ -1,8 +1,9 @@
-"""Inline Tactical Rank Crest Widget for the Velpane main window.
+"""Inline Tactical Rank Crest Widget for the Velpane top chrome bar.
 
-Pure Cairo `Gtk.DrawingArea` integrated directly inside the top-right header
-area of the Velpane main window (no separate floating window; 0 MB extra RAM
-when disabled).
+Pure Cairo `Gtk.DrawingArea` integrated directly inside the top bar of the
+Velpane main window (no separate floating window; 0 MB extra RAM when disabled).
+Uses crisp custom Cairo vector icons (flame & shield) instead of bitmap emoji
+so glyphs never degrade to tofu boxes on minimal Linux font stacks.
 """
 
 from __future__ import annotations
@@ -14,8 +15,51 @@ from .config import AppPaths, hex_to_rgb
 from .modules.task_rank import build_rank_snapshot
 
 
+def _draw_vector_flame(cr: Any, cx: float, cy: float, size: float = 4.6) -> None:
+    """Draw a crisp minimalist vector flame centered around (cx, cy)."""
+    cr.save()
+    s = size
+    cr.new_sub_path()
+    cr.move_to(cx, cy - s * 1.15)
+    cr.curve_to(cx + s * 0.95, cy - s * 0.35, cx + s * 0.95, cy + s * 0.70, cx, cy + s * 1.05)
+    cr.curve_to(cx - s * 0.95, cy + s * 0.70, cx - s * 0.95, cy - s * 0.35, cx, cy - s * 1.15)
+    cr.close_path()
+    cr.set_source_rgba(0.96, 0.62, 0.04, 0.95)  # Warm amber
+    cr.fill()
+
+    # Inner bright core
+    cr.new_sub_path()
+    cr.move_to(cx, cy - s * 0.35)
+    cr.curve_to(cx + s * 0.42, cy + s * 0.15, cx + s * 0.38, cy + s * 0.68, cx, cy + s * 0.85)
+    cr.curve_to(cx - s * 0.38, cy + s * 0.68, cx - s * 0.42, cy + s * 0.15, cx, cy - s * 0.35)
+    cr.close_path()
+    cr.set_source_rgba(0.99, 0.90, 0.54, 0.95)
+    cr.fill()
+    cr.restore()
+
+
+def _draw_vector_shield(cr: Any, cx: float, cy: float, size: float = 4.2) -> None:
+    """Draw a crisp minimalist vector shield centered around (cx, cy)."""
+    cr.save()
+    s = size
+    cr.new_sub_path()
+    cr.move_to(cx, cy - s)
+    cr.line_to(cx + s * 0.85, cy - s * 0.65)
+    cr.line_to(cx + s * 0.75, cy + s * 0.25)
+    cr.curve_to(cx + s * 0.55, cy + s * 0.75, cx + s * 0.20, cy + s * 0.95, cx, cy + s * 1.05)
+    cr.curve_to(cx - s * 0.20, cy + s * 0.95, cx - s * 0.55, cy + s * 0.75, cx - s * 0.75, cy + s * 0.25)
+    cr.line_to(cx - s * 0.85, cy - s * 0.65)
+    cr.close_path()
+    cr.set_source_rgba(0.22, 0.74, 0.97, 0.92)  # Cyber cyan
+    cr.fill_preserve()
+    cr.set_line_width(0.8)
+    cr.set_source_rgba(0.88, 0.96, 1.0, 0.70)
+    cr.stroke()
+    cr.restore()
+
+
 def create_inline_rank_widget(paths: AppPaths, config: dict[str, Any]) -> Any:
-    """Return a compact, right-aligned Cairo DrawingArea showing the user's Tactical Rank."""
+    """Return a compact Cairo DrawingArea showing the user's Tactical Rank inside the top bar."""
     import cairo
     import gi
 
@@ -24,7 +68,7 @@ def create_inline_rank_widget(paths: AppPaths, config: dict[str, Any]) -> Any:
 
     snap = build_rank_snapshot(paths)
     da = Gtk.DrawingArea()
-    da.set_size_request(232, 36)
+    da.set_size_request(188, 34)
     da.set_hexpand(True)
 
     season_lbl = str(snap.get("season_label", ""))
@@ -51,12 +95,12 @@ def create_inline_rank_widget(paths: AppPaths, config: dict[str, Any]) -> Any:
         c2_r, c2_g, c2_b = hex_to_rgb(str(snap.get("accent_hex", "#475569")))
         bg_r, bg_g, bg_b = hex_to_rgb(str(config.get("theme", {}).get("bg_color", "#0D111C")))
 
-        # Right-aligned pill occupying up to 236px in the top-right corner of the main window
-        pill_w = min(w - 2.0, 236.0)
-        pill_h = min(h - 2.0, 34.0)
-        rx = w - pill_w - 1.0
+        # Centered-to-right pill cleanly sized for the top bar
+        pill_w = min(w - 2.0, 214.0)
+        pill_h = min(h - 2.0, 32.0)
+        rx = max(1.0, (w - pill_w) / 2.0)
         ry = (h - pill_h) / 2.0
-        rad = 9.0
+        rad = pill_h / 2.0
 
         cr.new_sub_path()
         cr.arc(rx + pill_w - rad, ry + rad, rad, -0.5 * math.pi, 0.0)
@@ -64,16 +108,16 @@ def create_inline_rank_widget(paths: AppPaths, config: dict[str, Any]) -> Any:
         cr.arc(rx + rad, ry + pill_h - rad, rad, 0.5 * math.pi, math.pi)
         cr.arc(rx + rad, ry + rad, rad, math.pi, 1.5 * math.pi)
         cr.close_path()
-        cr.set_source_rgba(bg_r, bg_g, bg_b, 0.62)
+        cr.set_source_rgba(bg_r, bg_g, bg_b, 0.58)
         cr.fill_preserve()
-        cr.set_line_width(1.1)
-        cr.set_source_rgba(c1_r, c1_g, c1_b, 0.65)
+        cr.set_line_width(1.0)
+        cr.set_source_rgba(c1_r, c1_g, c1_b, 0.52)
         cr.stroke()
 
         # Hexagonal tactical crest inside left side of pill
-        cx = rx + 21.0
+        cx = rx + 19.0
         cy = ry + pill_h / 2.0
-        cr_r = 13.0
+        cr_r = 11.5
         cr.new_sub_path()
         for i in range(6):
             ang = math.radians(60 * i - 30)
@@ -89,53 +133,92 @@ def create_inline_rank_widget(paths: AppPaths, config: dict[str, Any]) -> Any:
         grad.add_color_stop_rgba(1.0, c2_r, c2_g, c2_b, 0.88)
         cr.set_source(grad)
         cr.fill_preserve()
-        cr.set_line_width(1.0)
+        cr.set_line_width(0.9)
         cr.set_source_rgba(1.0, 1.0, 1.0, 0.45)
         cr.stroke()
 
         emblem = "★" if snap.get("is_apex") else str(snap.get("division", "I"))
         cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-        cr.set_font_size(9.5 if not snap.get("is_apex") else 11.5)
+        cr.set_font_size(8.8 if not snap.get("is_apex") else 10.5)
         ext = cr.text_extents(emblem)
         cr.set_source_rgba(0.06, 0.08, 0.12, 0.95)
         cr.move_to(cx - ext.width / 2.0 - ext.x_bearing, cy + ext.height / 2.0)
         cr.show_text(emblem)
 
-        # Rank title + compact RP / streak / shield meta on top line
-        tx = rx + 41.0
+        # Rank title on top-left inside pill
+        tx = rx + 36.0
         label = str(snap.get("label", "Drifter I")).upper()
-        cr.set_font_size(9.5)
+        cr.set_font_size(8.8)
         cr.set_source_rgba(c1_r, c1_g, c1_b, 0.98)
-        cr.move_to(tx, ry + 15.0)
+        cr.move_to(tx, ry + 14.0)
         cr.show_text(label)
 
+        # Right-aligned vector meta: RP + vector flame streak + optional vector shield
         streak = int(snap.get("current_streak", 0))
         rp = int(snap.get("rp", 0))
-        parts = [f"{rp} RP"]
-        if streak > 0:
-            parts.append(f"🔥{streak}d")
-        if shields > 0:
-            parts.append(f"🛡{shields}")
-        meta = " · ".join(parts)
         cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
-        cr.set_font_size(8.2)
-        m_ext = cr.text_extents(meta)
-        cr.set_source_rgba(0.86, 0.91, 0.96, 0.82)
-        cr.move_to(rx + pill_w - m_ext.width - 9.0, ry + 15.0)
-        cr.show_text(meta)
+        cr.set_font_size(8.0)
 
-        # Slim RP progress bar
+        cursor_x = rx + pill_w - 10.0
+        text_y = ry + 14.0
+
+        if shields > 0:
+            sh_txt = str(shields)
+            sh_ext = cr.text_extents(sh_txt)
+            cursor_x -= sh_ext.width
+            cr.set_source_rgba(0.86, 0.91, 0.96, 0.85)
+            cr.move_to(cursor_x, text_y)
+            cr.show_text(sh_txt)
+            cursor_x -= 6.5
+            _draw_vector_shield(cr, cursor_x, text_y - 3.0, size=3.6)
+            cursor_x -= 8.0
+
+        if streak > 0:
+            st_txt = f"{streak}d"
+            st_ext = cr.text_extents(st_txt)
+            cursor_x -= st_ext.width
+            cr.set_source_rgba(0.86, 0.91, 0.96, 0.85)
+            cr.move_to(cursor_x, text_y)
+            cr.show_text(st_txt)
+            cursor_x -= 6.5
+            _draw_vector_flame(cr, cursor_x, text_y - 3.2, size=3.8)
+            cursor_x -= 7.5
+            dot_txt = "·"
+            dot_ext = cr.text_extents(dot_txt)
+            cursor_x -= dot_ext.width + 2.0
+            cr.set_source_rgba(0.58, 0.64, 0.72, 0.85)
+            cr.move_to(cursor_x, text_y)
+            cr.show_text(dot_txt)
+            cursor_x -= 3.0
+
+        rp_txt = f"{rp} RP"
+        rp_ext = cr.text_extents(rp_txt)
+        cursor_x -= rp_ext.width
+        cr.set_source_rgba(0.86, 0.91, 0.96, 0.85)
+        cr.move_to(cursor_x, text_y)
+        cr.show_text(rp_txt)
+
+        # Slim rounded RP progress bar
         bar_x = tx
-        bar_y = ry + 23.0
-        bar_w = max(20.0, (rx + pill_w - 9.0) - bar_x)
-        bar_h = 4.0
+        bar_y = ry + 21.5
+        bar_w = max(20.0, (rx + pill_w - 10.0) - bar_x)
+        bar_h = 3.6
+        bar_r = bar_h / 2.0
+
+        def _pill_bar(x0: float, y0: float, bw: float, bh: float) -> None:
+            r0 = min(bh / 2.0, bw / 2.0)
+            cr.new_sub_path()
+            cr.arc(x0 + bw - r0, y0 + r0, r0, -0.5 * math.pi, 0.5 * math.pi)
+            cr.arc(x0 + r0, y0 + r0, r0, 0.5 * math.pi, 1.5 * math.pi)
+            cr.close_path()
+
+        _pill_bar(bar_x, bar_y, bar_w, bar_h)
         cr.set_source_rgba(1.0, 1.0, 1.0, 0.14)
-        cr.rectangle(bar_x, bar_y, bar_w, bar_h)
         cr.fill()
         prog = max(0.0, min(1.0, float(snap.get("progress", 0.0))))
         if prog > 0:
-            cr.set_source_rgba(c1_r, c1_g, c1_b, 0.92)
-            cr.rectangle(bar_x, bar_y, max(3.0, bar_w * prog), bar_h)
+            _pill_bar(bar_x, bar_y, max(4.0, bar_w * prog), bar_h)
+            cr.set_source_rgba(c1_r, c1_g, c1_b, 0.94)
             cr.fill()
 
         return False

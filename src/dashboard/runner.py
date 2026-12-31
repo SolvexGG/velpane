@@ -55,6 +55,7 @@ def run_update(
     *,
     render_only: bool = False,
     force: bool = False,
+    weather_only: bool = False,
 ) -> dict[str, Any]:
     resolved = paths or AppPaths.detect()
     resolved.ensure_dirs()
@@ -77,18 +78,24 @@ def run_update(
         logger.info('Offline detected — serving cached data without network retries.')
         render_only = True
 
-    weather_due = "weather" in enabled and not render_only and (
-        force or (now - float(last_updated.get("weather", 0.0))) >= int(intervals.get("weather", 1800))
-    )
-    news_due = "news" in enabled and not render_only and (
-        force or (now - float(last_updated.get("news", 0.0))) >= int(intervals.get("news", 1800))
-    )
-    hw_due = "hardware" in enabled and not render_only and (
-        force or (now - float(last_updated.get("hardware", 0.0))) >= int(intervals.get("hardware", 21600))
-    )
-    aa_due = "aa_index" in enabled and not render_only and (
-        force or (now - float(last_updated.get("aa_index", 0.0))) >= int(intervals.get("aa_index", 86400))
-    )
+    if weather_only:
+        weather_due = "weather" in enabled and not render_only
+        news_due = False
+        hw_due = False
+        aa_due = False
+    else:
+        weather_due = "weather" in enabled and not render_only and (
+            force or (now - float(last_updated.get("weather", 0.0))) >= int(intervals.get("weather", 1800))
+        )
+        news_due = "news" in enabled and not render_only and (
+            force or (now - float(last_updated.get("news", 0.0))) >= int(intervals.get("news", 1800))
+        )
+        hw_due = "hardware" in enabled and not render_only and (
+            force or (now - float(last_updated.get("hardware", 0.0))) >= int(intervals.get("hardware", 21600))
+        )
+        aa_due = "aa_index" in enabled and not render_only and (
+            force or (now - float(last_updated.get("aa_index", 0.0))) >= int(intervals.get("aa_index", 86400))
+        )
 
     due_tasks: dict[str, Any] = {}
     if weather_due:
@@ -189,8 +196,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Update Desktop Dashboard snapshot.")
     parser.add_argument("--render-only", action="store_true", help="Skip network fetches.")
     parser.add_argument("--force", action="store_true", help="Force refresh all modules.")
+    parser.add_argument("--weather-only", action="store_true", help="Refresh only weather data.")
     args = parser.parse_args(argv)
-    run_update(render_only=args.render_only, force=args.force)
+    run_update(render_only=args.render_only, force=args.force, weather_only=args.weather_only)
     return 0
 
 

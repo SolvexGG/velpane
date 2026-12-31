@@ -122,15 +122,34 @@ def _build_css(config: dict[str, Any]) -> bytes:
     }}
     .section-drag-handle {{
         color: #94A3B8;
-        opacity: 0.16;
+        opacity: 0.0;
         font-size: {fs(10.5)};
         padding: 0px 3px;
         border-radius: 4px;
     }}
+    .sec-hdr-row:hover .section-drag-handle,
     .section-drag-handle:hover {{
-        opacity: 0.95;
+        opacity: 0.90;
         color: {accent1};
-        background-color: rgba(148, 163, 184, 0.16);
+        background-color: rgba(148, 163, 184, 0.14);
+    }}
+    .top-chrome-bar {{
+        padding: 0px 2px 4px 2px;
+    }}
+    .brand-wordmark {{
+        font-size: {fs(10.2)};
+        font-weight: 700;
+        letter-spacing: 1.6px;
+        color: rgba(226, 232, 240, 0.72);
+    }}
+    .section-surface {{
+        background-color: rgba(255, 255, 255, 0.032);
+        border: 1px solid rgba(148, 163, 184, 0.11);
+        border-radius: 10px;
+        padding: 7px 10px;
+    }}
+    .sec-scroll-inner {{
+        padding-bottom: 8px;
     }}
     .section-dragging {{
         opacity: 0.72;
@@ -156,10 +175,10 @@ def _build_css(config: dict[str, Any]) -> bytes:
         color: #94A3B8;
     }}
     .divider {{
-        background-color: rgba(148, 163, 184, 0.18);
-        min-height: 1px;
-        margin-top: 8px;
-        margin-bottom: 8px;
+        background-color: transparent;
+        min-height: 0px;
+        margin-top: 0px;
+        margin-bottom: 0px;
     }}
     .item-text {{
         font-size: {fs(11.5)};
@@ -175,7 +194,8 @@ def _build_css(config: dict[str, Any]) -> bytes:
         color: {accent2};
         background-color: rgba(139, 92, 246, 0.18);
         border-radius: 4px;
-        padding: 1px 5px;
+        padding: 1px 6px;
+        min-width: 48px;
     }}
     .icon-btn {{
         background: transparent;
@@ -370,14 +390,14 @@ def _build_css(config: dict[str, Any]) -> bytes:
         color: #94A3B8;
     }}
     .sysmon-bar trough {{
-        background-color: rgba(148, 163, 184, 0.12);
+        background-color: rgba(148, 163, 184, 0.14);
         border-radius: 99px;
-        min-height: 3px;
+        min-height: 5px;
         border: none;
     }}
     .sysmon-bar progress {{
         border-radius: 99px;
-        min-height: 3px;
+        min-height: 5px;
         border: none;
     }}
     .sysmon-ok progress {{
@@ -2118,6 +2138,7 @@ def main() -> int:
             section_key: str | None = None,
         ) -> Gtk.Box:
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            row.get_style_context().add_class("sec-hdr-row")
             if section_key is not None:
                 is_col = section_key in self._collapsed_sections
                 tog_btn = Gtk.Button(label="▸" if is_col else "▾")
@@ -2210,6 +2231,8 @@ def main() -> int:
             self._last_self_cfg_write = time.monotonic()
             GLib.idle_add(lambda: (save_config(paths, self.config, fsync=False), False)[1])
             if section_key == "sysmon":
+                if self._sysmon_meta_lbl is not None:
+                    self._set_collapsible_visible(self._sysmon_meta_lbl, is_col)
                 self._sysmon_sampler.set_active(not is_col and not self._collapsed)
                 if not is_col:
                     GLib.idle_add(lambda: (self._tick_live_sysmon(), False)[1])
@@ -2399,35 +2422,8 @@ def main() -> int:
                 s for s in available_sections if s not in saved_order
             ]
             self.content_box.pack_start(self._build_update_header_strip(), False, False, 2)
-            rank_cfg = self.config.get("rank", {})
-            if bool(rank_cfg.get("enabled", False)) and bool(rank_cfg.get("show_corner_badge", True)):
-                try:
-                    from .rank_badge import create_inline_rank_widget
 
-                    rank_bar = create_inline_rank_widget(paths, self.config)
-                    self.content_box.pack_start(rank_bar, False, False, 2)
-                except Exception:
-                    pass
-            self._sections_scroll = Gtk.ScrolledWindow()
-            self._sections_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-            self._sections_scroll.set_overlay_scrolling(True)
-            self._sections_scroll.set_shadow_type(Gtk.ShadowType.NONE)
-            self._sections_scroll.set_propagate_natural_height(True)
-            self._sections_scroll.set_vexpand(True)
-            self._sections_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            self._sections_scroll.add(self._sections_container)
-            self.content_box.pack_start(self._sections_scroll, True, True, 0)
-            saved_y = self._saved_scroll_y
-            if saved_y > 0:
-                def _restore_scroll(val: float = saved_y) -> bool:
-                    if self._sections_scroll is not None:
-                        vadj = self._sections_scroll.get_vadjustment()
-                        if vadj is not None:
-                            vadj.set_value(min(val, max(0.0, vadj.get_upper() - vadj.get_page_size())))
-                    return False
-                GLib.idle_add(_restore_scroll)
-
-            # Global header controls (Collapse < / >, Refresh, Settings gear)
+            # Global top chrome bar: VELPANE  ↻  ⚙    [Rank Pill]    >
             collapse_icon = "<" if is_left else ">"
             collapse_btn = Gtk.Button(label=collapse_icon)
             collapse_btn.set_tooltip_text("Collapse widget to desktop edge")
@@ -2440,7 +2436,7 @@ def main() -> int:
             gear_btn.connect("clicked", self._on_open_settings)
 
             refresh_btn = Gtk.Button()
-            refresh_btn.set_tooltip_text("Refresh now")
+            refresh_btn.set_tooltip_text("Refresh all services now")
             refresh_btn.get_style_context().add_class("icon-btn")
             ref_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
             ref_lbl = Gtk.Label(label="↻")
@@ -2460,13 +2456,61 @@ def main() -> int:
             if self._refresh_busy:
                 self._apply_refresh_btn_visual()
 
+            top_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            top_bar.get_style_context().add_class("top-chrome-bar")
+            brand_lbl = Gtk.Label(label="VELPANE")
+            brand_lbl.set_xalign(0.0)
+            brand_lbl.get_style_context().add_class("brand-wordmark")
+            top_bar.pack_start(brand_lbl, False, False, 2)
+            top_bar.pack_start(refresh_btn, False, False, 0)
+            top_bar.pack_start(gear_btn, False, False, 0)
+
+            rank_cfg = self.config.get("rank", {})
+            rank_bar = None
+            if bool(rank_cfg.get("enabled", False)) and bool(rank_cfg.get("show_corner_badge", True)):
+                try:
+                    from .rank_badge import create_inline_rank_widget
+
+                    rank_bar = create_inline_rank_widget(paths, self.config)
+                except Exception:
+                    rank_bar = None
+            if rank_bar is not None:
+                top_bar.pack_start(rank_bar, True, True, 2)
+            else:
+                top_spacer = Gtk.Box()
+                top_bar.pack_start(top_spacer, True, True, 0)
+
+            top_bar.pack_end(collapse_btn, False, False, 0)
+            self.content_box.pack_start(top_bar, False, False, 2)
+
+            self._sections_scroll = Gtk.ScrolledWindow()
+            self._sections_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            self._sections_scroll.set_overlay_scrolling(True)
+            self._sections_scroll.set_shadow_type(Gtk.ShadowType.NONE)
+            self._sections_scroll.set_propagate_natural_height(True)
+            self._sections_scroll.set_vexpand(True)
+            self._sections_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            self._sections_container.get_style_context().add_class("sec-scroll-inner")
+            self._sections_scroll.add(self._sections_container)
+            self.content_box.pack_start(self._sections_scroll, True, True, 0)
+            saved_y = self._saved_scroll_y
+            if saved_y > 0:
+                def _restore_scroll(val: float = saved_y) -> bool:
+                    if self._sections_scroll is not None:
+                        vadj = self._sections_scroll.get_vadjustment()
+                        if vadj is not None:
+                            vadj.set_value(min(val, max(0.0, vadj.get_upper() - vadj.get_page_size())))
+                    return False
+                GLib.idle_add(_restore_scroll)
+
             def add_section(sec_key: str, hdr_widget: Gtk.Widget, body_widget: Gtk.Widget, body_pad: int = 0) -> None:
-                sec_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+                sec_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                sec_box.get_style_context().add_class("section-surface")
                 sec_box.get_style_context().add_class(f"sec-card-{sec_key}")
                 div = self._make_divider()
-                self._set_collapsible_visible(div, len(self._section_order) > 0)
+                self._set_collapsible_visible(div, False)
                 sec_box.pack_start(div, False, False, 0)
-                sec_box.pack_start(hdr_widget, False, False, 2)
+                sec_box.pack_start(hdr_widget, False, False, 1)
                 sec_box.pack_start(self._wrap_section_body(sec_key, body_widget), False, False, body_pad)
                 self._section_order.append(sec_key)
                 self._section_boxes[sec_key] = sec_box
@@ -2474,22 +2518,21 @@ def main() -> int:
                 assert self._sections_container is not None
                 self._sections_container.pack_start(sec_box, False, False, 0)
 
-            top_actions_used = False
-
             known_mods = {"weather", "news", "aa_index", "hardware", "sysmon", "agenda", "roast", "agent"}
             for mod_name in render_order:
                 if mod_name not in known_mods and mod_name not in snap.get("plugins", {}):
                     continue
                 actions_here = None
-                if not top_actions_used:
-                    actions_here = [refresh_btn, gear_btn, collapse_btn]
-                    top_actions_used = True
 
                 if mod_name == "weather":
                     w = snap.get("weather", {})
                     city = str(w.get("city", "Local"))
                     stale_tag = " · stale" if w.get("stale") else ""
-                    w_hdr = self._make_header("WEATHER", f"{city}{stale_tag}", actions_here, section_key="weather")
+                    w_ref_btn = Gtk.Button(label="↻")
+                    w_ref_btn.set_tooltip_text("Refresh weather only")
+                    w_ref_btn.get_style_context().add_class("icon-btn")
+                    w_ref_btn.connect("clicked", lambda *_: _spawn_bin("dashboard-update", "--weather-only"))
+                    w_hdr = self._make_header("WEATHER", f"{city}{stale_tag}", [w_ref_btn], section_key="weather")
                     w_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
                     temp_val = w.get("temp_c")
                     temp_str = f"{temp_val:.0f}°C" if isinstance(temp_val, (int, float)) else "--°C"
@@ -2522,8 +2565,11 @@ def main() -> int:
 
                 elif mod_name == "news":
                     news = snap.get("news", {})
+                    news_model_info = str(news.get("status", "30m")).strip()
                     news_ref_btn = Gtk.Button(label="↻")
-                    news_ref_btn.set_tooltip_text("Refresh diverse news now")
+                    news_ref_btn.set_tooltip_text(
+                        f"Refresh diverse news now ({news_model_info})" if news_model_info else "Refresh diverse news now"
+                    )
                     news_ref_btn.get_style_context().add_class("icon-btn")
                     news_ref_btn.connect("clicked", lambda *_: _spawn_bin("dashboard-news", "--refresh"))
 
@@ -2532,8 +2578,8 @@ def main() -> int:
                     news_cfg_btn.get_style_context().add_class("icon-btn")
                     news_cfg_btn.connect("clicked", self._on_open_news_popover)
 
-                    n_actions = [news_ref_btn, news_cfg_btn] + (actions_here or [])
-                    n_hdr = self._make_header("NEWS", str(news.get("status", "30m")), n_actions, section_key="news")
+                    n_actions = [news_ref_btn, news_cfg_btn]
+                    n_hdr = self._make_header("NEWS", "", n_actions, section_key="news")
                     n_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
                     stories = news.get("stories", [])
                     if not stories:
@@ -2626,7 +2672,9 @@ def main() -> int:
                     hw_clear_btn.connect("clicked", self._on_clear_hw)
 
                     hw_actions = [hw_add_btn, hw_pause_btn, hw_clear_btn] + (actions_here or [])
-                    hw_hdr = self._make_header("HARDWARE", str(hw.get("status", "6h")), hw_actions, section_key="hardware")
+                    raw_hw_status = str(hw.get("status", "6h"))
+                    hw_status_short = raw_hw_status.split(" · ", 1)[-1] if " · " in raw_hw_status else raw_hw_status
+                    hw_hdr = self._make_header("HARDWARE", hw_status_short, hw_actions, section_key="hardware")
                     hw_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
 
                     if self._show_hw_entry:
@@ -2667,6 +2715,9 @@ def main() -> int:
                         for item in hw_items:
                             pid = int(item.get("id", 0))
                             is_on = bool(item.get("enabled", True))
+                            h_ev = Gtk.EventBox()
+                            h_ev.set_visible_window(False)
+                            h_ev.add_events(Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
                             h_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
                             if not is_on:
                                 h_row.get_style_context().add_class("hw-paused")
@@ -2717,25 +2768,46 @@ def main() -> int:
                                 )
                                 h_row.pack_start(dl, False, False, 0)
 
+                            hw_row_acts = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+                            hw_row_acts.set_no_show_all(True)
+
                             row_edit = Gtk.Button(label="✎")
                             row_edit.set_tooltip_text("Overwrite this part")
                             row_edit.get_style_context().add_class("icon-btn")
                             row_edit.connect("clicked", self._on_edit_hw_part, pid)
+                            row_edit.show()
 
                             row_tog = Gtk.Button(label="⏸" if is_on else "▶")
                             row_tog.set_tooltip_text("Pause/resume this part")
                             row_tog.get_style_context().add_class("icon-btn")
                             row_tog.connect("clicked", self._on_toggle_hw_part, pid)
+                            row_tog.show()
 
                             row_del = Gtk.Button(label="×")
                             row_del.set_tooltip_text("Remove this part")
                             row_del.get_style_context().add_class("icon-btn")
                             row_del.connect("clicked", self._on_remove_hw_part, pid)
+                            row_del.show()
 
-                            h_row.pack_end(row_del, False, False, 0)
-                            h_row.pack_end(row_tog, False, False, 0)
-                            h_row.pack_end(row_edit, False, False, 0)
-                            hw_box.pack_start(h_row, False, False, 1)
+                            hw_row_acts.pack_start(row_edit, False, False, 0)
+                            hw_row_acts.pack_start(row_tog, False, False, 0)
+                            hw_row_acts.pack_start(row_del, False, False, 0)
+                            hw_row_acts.hide()
+
+                            def _hw_enter(_w: Gtk.Widget, _ev: Any, box_ref: Gtk.Box = hw_row_acts) -> bool:
+                                box_ref.show()
+                                return False
+
+                            def _hw_leave(_w: Gtk.Widget, ev: Any, box_ref: Gtk.Box = hw_row_acts) -> bool:
+                                if ev.detail != Gdk.NotifyType.INFERIOR:
+                                    box_ref.hide()
+                                return False
+
+                            h_ev.connect("enter-notify-event", _hw_enter)
+                            h_ev.connect("leave-notify-event", _hw_leave)
+                            h_row.pack_end(hw_row_acts, False, False, 0)
+                            h_ev.add(h_row)
+                            hw_box.pack_start(h_ev, False, False, 1)
                         hw_body.pack_start(hw_sc, False, False, 1)
                     add_section("hardware", hw_hdr, hw_body)
 
@@ -2747,36 +2819,40 @@ def main() -> int:
                     for ch in hdr_row.get_children():
                         if isinstance(ch, Gtk.Label) and ch.get_style_context().has_class("section-meta"):
                             self._sysmon_meta_lbl = ch
+                            # Show inline CPU/GPU/RAM summary only when SYSTEM is collapsed
+                            self._set_collapsible_visible(ch, "sysmon" in self._collapsed_sections)
                             break
-                    sm_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+                    sm_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
                     self._sysmon_val_labels = {}
                     self._sysmon_bars = {}
                     for item in sm.get("items", []):
                         lbl_key = str(item.get("label", ""))
                         val_str = str(item.get("value", ""))
-                        row_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-                        r = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                        r = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                         l1 = Gtk.Label(label=lbl_key)
                         l1.set_xalign(0.0)
+                        l1.set_size_request(76, -1)
                         l1.get_style_context().add_class("item-text")
                         l2 = Gtk.Label(label=val_str)
                         l2.set_xalign(1.0)
                         l2.get_style_context().add_class("sysmon-val")
                         self._sysmon_val_labels[lbl_key] = l2
-                        r.pack_start(l1, True, True, 0)
-                        r.pack_end(l2, False, False, 0)
-                        row_wrap.pack_start(r, False, False, 0)
+                        r.pack_start(l1, False, False, 0)
                         pct = _parse_sysmon_pct(val_str)
                         if pct is not None:
                             pb = Gtk.ProgressBar()
                             pb.set_fraction(pct)
+                            pb.set_valign(Gtk.Align.CENTER)
                             pb.get_style_context().add_class("sysmon-bar")
                             pb.get_style_context().add_class(
                                 "sysmon-hot" if pct >= 0.85 else ("sysmon-warn" if pct >= 0.60 else "sysmon-ok")
                             )
                             self._sysmon_bars[lbl_key] = pb
-                            row_wrap.pack_start(pb, False, False, 0)
-                        sm_body.pack_start(row_wrap, False, False, 0)
+                            r.pack_start(pb, True, True, 0)
+                        else:
+                            r.pack_start(Gtk.Box(), True, True, 0)
+                        r.pack_end(l2, False, False, 0)
+                        sm_body.pack_start(r, False, False, 0)
                     add_section("sysmon", hdr_row, sm_body)
 
                 elif mod_name == "agenda":
@@ -2787,9 +2863,29 @@ def main() -> int:
                     add_btn.connect("clicked", self._on_toggle_add_entry)
                     hdr_actions = [add_btn]
                     if bool(self.config.get("roast_agent", {}).get("enabled", False)):
-                        roast_btn = Gtk.Button(label="🔥")
+                        roast_btn = Gtk.Button()
                         roast_btn.set_tooltip_text("Open AI Roast & 1-Day Challenge Agent")
                         roast_btn.get_style_context().add_class("icon-btn")
+                        flame_da = Gtk.DrawingArea()
+                        flame_da.set_size_request(13, 13)
+
+                        def _draw_mono_flame(_w: Gtk.DrawingArea, cr: cairo.Context) -> bool:
+                            cr.set_line_width(1.25)
+                            cr.set_source_rgba(0.75, 0.82, 0.90, 0.88)
+                            cr.move_to(6.5, 1.4)
+                            cr.curve_to(11.0, 4.8, 11.2, 9.8, 6.5, 11.6)
+                            cr.curve_to(1.8, 9.8, 2.0, 4.8, 6.5, 1.4)
+                            cr.close_path()
+                            cr.stroke()
+                            cr.move_to(6.5, 5.6)
+                            cr.curve_to(8.4, 7.6, 8.2, 10.0, 6.5, 10.8)
+                            cr.curve_to(4.8, 10.0, 4.6, 7.6, 6.5, 5.6)
+                            cr.close_path()
+                            cr.stroke()
+                            return False
+
+                        flame_da.connect("draw", _draw_mono_flame)
+                        roast_btn.add(flame_da)
                         roast_btn.connect("clicked", lambda *_: _spawn_bin("dashboard-roast"))
                         hdr_actions.append(roast_btn)
                     hdr_actions = hdr_actions + (actions_here or [])

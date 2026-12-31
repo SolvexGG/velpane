@@ -68,7 +68,9 @@ def create_inline_rank_widget(paths: AppPaths, config: dict[str, Any]) -> Any:
 
     snap = build_rank_snapshot(paths)
     da = Gtk.DrawingArea()
-    da.set_size_request(188, 34)
+    # Low minimum width so the Settings width slider (270-520 px) can shrink the widget freely;
+    # hexpand=True lets the pill grow smoothly up to 214 px whenever room is available.
+    da.set_size_request(96, 34)
     da.set_hexpand(True)
 
     season_lbl = str(snap.get("season_label", ""))
@@ -148,10 +150,11 @@ def create_inline_rank_widget(paths: AppPaths, config: dict[str, Any]) -> Any:
         # Rank title on top-left inside pill
         tx = rx + 36.0
         label = str(snap.get("label", "Drifter I")).upper()
-        cr.set_font_size(8.8)
+        cr.set_font_size(8.8 if pill_w >= 160.0 else 8.0)
         cr.set_source_rgba(c1_r, c1_g, c1_b, 0.98)
         cr.move_to(tx, ry + 14.0)
         cr.show_text(label)
+        lbl_end_x = tx + cr.text_extents(label).width + 6.0
 
         # Right-aligned vector meta: RP + vector flame streak + optional vector shield
         streak = int(snap.get("current_streak", 0))
@@ -162,7 +165,7 @@ def create_inline_rank_widget(paths: AppPaths, config: dict[str, Any]) -> Any:
         cursor_x = rx + pill_w - 10.0
         text_y = ry + 14.0
 
-        if shields > 0:
+        if shields > 0 and cursor_x - 24.0 > lbl_end_x:
             sh_txt = str(shields)
             sh_ext = cr.text_extents(sh_txt)
             cursor_x -= sh_ext.width
@@ -173,7 +176,7 @@ def create_inline_rank_widget(paths: AppPaths, config: dict[str, Any]) -> Any:
             _draw_vector_shield(cr, cursor_x, text_y - 3.0, size=3.6)
             cursor_x -= 8.0
 
-        if streak > 0:
+        if streak > 0 and cursor_x - 28.0 > lbl_end_x:
             st_txt = f"{streak}d"
             st_ext = cr.text_extents(st_txt)
             cursor_x -= st_ext.width
@@ -183,20 +186,22 @@ def create_inline_rank_widget(paths: AppPaths, config: dict[str, Any]) -> Any:
             cursor_x -= 6.5
             _draw_vector_flame(cr, cursor_x, text_y - 3.2, size=3.8)
             cursor_x -= 7.5
-            dot_txt = "·"
-            dot_ext = cr.text_extents(dot_txt)
-            cursor_x -= dot_ext.width + 2.0
-            cr.set_source_rgba(0.58, 0.64, 0.72, 0.85)
-            cr.move_to(cursor_x, text_y)
-            cr.show_text(dot_txt)
-            cursor_x -= 3.0
+            if cursor_x - 36.0 > lbl_end_x:
+                dot_txt = "·"
+                dot_ext = cr.text_extents(dot_txt)
+                cursor_x -= dot_ext.width + 2.0
+                cr.set_source_rgba(0.58, 0.64, 0.72, 0.85)
+                cr.move_to(cursor_x, text_y)
+                cr.show_text(dot_txt)
+                cursor_x -= 3.0
 
-        rp_txt = f"{rp} RP"
+        rp_txt = f"{rp} RP" if pill_w >= 175.0 else f"{rp}"
         rp_ext = cr.text_extents(rp_txt)
-        cursor_x -= rp_ext.width
-        cr.set_source_rgba(0.86, 0.91, 0.96, 0.85)
-        cr.move_to(cursor_x, text_y)
-        cr.show_text(rp_txt)
+        if cursor_x - rp_ext.width > lbl_end_x:
+            cursor_x -= rp_ext.width
+            cr.set_source_rgba(0.86, 0.91, 0.96, 0.85)
+            cr.move_to(cursor_x, text_y)
+            cr.show_text(rp_txt)
 
         # Slim rounded RP progress bar
         bar_x = tx

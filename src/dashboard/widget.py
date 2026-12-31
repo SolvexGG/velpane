@@ -389,15 +389,18 @@ def _build_css(config: dict[str, Any]) -> bytes:
         font-size: {fs(10.0)};
         color: #94A3B8;
     }}
+    .sysmon-bar,
     .sysmon-bar trough {{
         background-color: rgba(148, 163, 184, 0.14);
         border-radius: 99px;
         min-height: 5px;
+        min-width: 18px;
         border: none;
     }}
     .sysmon-bar progress {{
         border-radius: 99px;
         min-height: 5px;
+        min-width: 0px;
         border: none;
     }}
     .sysmon-ok progress {{
@@ -2831,7 +2834,7 @@ def main() -> int:
                         r = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                         l1 = Gtk.Label(label=lbl_key)
                         l1.set_xalign(0.0)
-                        l1.set_size_request(76, -1)
+                        l1.set_size_request(64, -1)
                         l1.get_style_context().add_class("item-text")
                         l2 = Gtk.Label(label=val_str)
                         l2.set_xalign(1.0)
@@ -2842,6 +2845,7 @@ def main() -> int:
                         if pct is not None:
                             pb = Gtk.ProgressBar()
                             pb.set_fraction(pct)
+                            pb.set_size_request(24, -1)
                             pb.set_valign(Gtk.Align.CENTER)
                             pb.get_style_context().add_class("sysmon-bar")
                             pb.get_style_context().add_class(
